@@ -639,6 +639,7 @@
     $('tempo').setAttribute('aria-valuemin', String(-r));
     $('tempo').setAttribute('aria-valuemax', String(r));
     $('tempoRange').textContent = `±${r}`;
+    $('tempoRange').dataset.range = String(r); // picks the button picture (styles.css)
     $('tempoRange').setAttribute('aria-label', `Tempo range plus or minus ${r} percent. Click to change.`);
     const ticks = $('fdTicks');
     ticks.textContent = '';

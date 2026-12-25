@@ -405,7 +405,11 @@ h1 { margin: 0; font: 600 26px/1.1 var(--cond); letter-spacing: 0.14em; text-tra
 .fader.off { opacity: 0; visibility: hidden; }
 @media (prefers-reduced-motion: reduce) { .fader { transition: none; } }
 .fd-val { flex: none; width: 36px; height: 16px; margin: 0 -4px; padding: 0; border: 0; background: transparent; color: var(--lcd-ink); font: 500 9.5px/16px var(--mono); text-align: center; letter-spacing: -0.02em; }
-.fd-range { flex: none; width: 34px; height: 14px; margin: 0 -3px; padding: 0; border: 1px solid var(--edge); border-radius: 7px; background: #15171b; color: var(--lcd-ink); font: 500 9px/12px var(--mono); text-align: center; cursor: pointer; }
+/* round range button: the picture carries the number; the text stays in the DOM, unseen */
+.fd-range { flex: none; width: 34px; height: 34px; margin: 0 -3px; padding: 0; border: 0; border-radius: 50%; color: transparent; font: 500 9px/34px var(--mono); text-align: center; cursor: pointer; background: url(img/range10.webp) center / 100% 100% no-repeat; box-shadow: 0 2px 4px rgba(0, 0, 0, 0.7); }
+.fd-range[data-range="6"] { background-image: url(img/range6.webp); }
+.fd-range[data-range="16"] { background-image: url(img/range16.webp); }
+.fd-range:active { transform: translateY(1px); filter: brightness(0.85); }
 .fader.off .fd-range { cursor: default; }
 .fader.zero .fd-val { color: var(--muted); }
 .fader.off .fd-val { cursor: default; }
@@ -420,11 +424,9 @@ h1 { margin: 0; font: 600 26px/1.1 var(--cond); letter-spacing: 0.14em; text-tra
 .fd-track.flash .fd-notch { animation: notch-flash 0.32s ease-out; }
 @keyframes notch-flash { 0% { border-color: #fff; filter: brightness(1.8) drop-shadow(0 0 3px rgba(255, 255, 255, 0.8)); } 100% { filter: none; } }
 .fd-thumb {
-  position: absolute; left: 50%; width: 22px; height: 30px; margin-left: -11px; top: calc(10px + (var(--R, 10) - var(--t)) / (2 * var(--R, 10)) * (100% - 50px)); border-radius: 3px; border: 1px solid #0a0b0d;
-  background: linear-gradient(90deg, #07080a 0, #2b2f36 24%, #3a3f48 42%, #1a1c21 66%, #050506 100%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.38), inset 0 -2px 3px rgba(0, 0, 0, 0.6), inset 1px 0 0 rgba(255, 255, 255, 0.08), 0 2px 4px rgba(0, 0, 0, 0.75);
+  position: absolute; left: 50%; width: 26px; height: 30px; margin-left: -13px; top: calc(10px + (var(--R, 10) - var(--t)) / (2 * var(--R, 10)) * (100% - 50px)); border-radius: 2px;
+  background: url(img/cap.webp) center / 100% 100% no-repeat; box-shadow: 0 3px 5px rgba(0, 0, 0, 0.85);
 }
-.fd-thumb::after { content: ""; position: absolute; left: 3px; right: 3px; top: 50%; height: 2px; margin-top: -1px; background: #8b9097; box-shadow: 0 0 2px rgba(255, 255, 255, 0.15); }
 .fd-track:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 /* jog wheel: grab the platter (CDJ look) and turn it; the bright line follows the pointer while held */
 .platter.cdj { cursor: grab; touch-action: none; user-select: none; }
