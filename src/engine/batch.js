@@ -134,9 +134,10 @@ async function convertInLane(lane, entry, { tools, signal, onStatus }) {
   }
 }
 
+// `onWritten({ source, file })` (optional) is called for every file actually written, with its absolute output path.
 // `inputs` (optional) is a list of individual files, used instead of scanning `inDir`. An entry is a path string
 // (written flat into the output folder) or { full, rel } where rel is the sub-folder to mirror below the output folder.
-async function runBatch({ inDir, outDir, settings, tools, signal, onEvent, inputs }) {
+async function runBatch({ inDir, outDir, settings, tools, signal, onEvent, inputs, onWritten }) {
   const message = (text, level = 'info') => onEvent({ type: 'message', text, level });
   if (!tools) { message('ERROR: ffmpeg not found. Put ffmpeg and ffprobe in the bin folder or pick them in the app (see the instructions).', 'error'); return { ok: false }; }
   const useInputs = Array.isArray(inputs); // an empty list is a selection with nothing in it, never "scan the folder"
@@ -169,6 +170,7 @@ async function runBatch({ inDir, outDir, settings, tools, signal, onEvent, input
   }
   try { fs.mkdirSync(outDir, { recursive: true }); } catch (err) { message(`ERROR: cannot create the output folder: ${err.message}`, 'error'); return { ok: false }; }
 
+  const written = (source, res) => { if (onWritten && res.file) onWritten({ source, file: path.resolve(res.file) }); };
   const files = useInputs
     ? inputs.map((i) => (typeof i === 'string' ? { full: i, rel: '' } : { full: i.full, rel: i.rel || '' }))
     : scanFolder(inDir, { recurse: Boolean(settings.Recurse), skipDir: second ? [outDir, second.root] : outDir });
@@ -193,6 +195,7 @@ async function runBatch({ inDir, outDir, settings, tools, signal, onEvent, input
     const onStatus = (text) => onEvent({ type: 'progress', index: i, total: files.length, file: label, text });
     const { res, rel } = await convertInLane(primary, files[i], { tools, signal, onStatus });
     if (res.status === 'STOP') { stopped = true; break; }
+    written(files[i].full, res);
     counts[res.status] += 1;
     if (res.clipped) counts.CLIPPED += 1;
     if (res.duplicate) counts.DUPLICATE += 1;
@@ -205,6 +208,7 @@ async function runBatch({ inDir, outDir, settings, tools, signal, onEvent, input
     if (second && ['OK', 'WARN', 'SKIP'].includes(res.status)) {
       const r2 = await convertInLane(second, files[i], { tools, signal, onStatus: (text) => onStatus(`Second copy - ${text}`) });
       if (r2.res.status === 'STOP') { stopped = true; break; }
+      written(files[i].full, r2.res);
       if (r2.res.status === 'OK' || r2.res.status === 'WARN') counts.SECOND += 1; // not added to the main totals
       if (r2.res.player) counts.PLAYER += 1;
       onEvent({ type: 'result', status: r2.res.status, name: r2.rel ? path.join(r2.rel, r2.res.name) : r2.res.name, note: `2nd output: ${r2.res.note || ''}`, second: true, health: false, player: Boolean(r2.res.player), duplicate: false, peak: null });

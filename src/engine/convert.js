@@ -178,6 +178,8 @@ async function convertOne({ file, outDir, tools, settings, allocator, signal, on
     args.push('-map', '0:a:0');
     if (coverOk) args.push('-map', artFile ? '1:v:0' : '0:v?');
     args.push('-map_metadata', tagMode === 'keep' ? '0' : '-1');
+    // Ogg and Opus keep their tags on the audio stream, not on the container.
+    if (tagMode === 'keep' && /ogg/.test((info.format && info.format.format_name) || '')) args.push('-map_metadata', '0:s:a:0');
     if (metaIdx > 0) args.push('-map_metadata', String(metaIdx));
     if (copy) {
       args.push('-c', 'copy');
@@ -230,7 +232,7 @@ async function convertOne({ file, outDir, tools, settings, allocator, signal, on
       if (playerMsg) note += ` | ${playerMsg}`;
     }
     if (key) seen.add(key, length, outName, outDir);
-    return { status: quality && quality.low ? 'WARN' : 'OK', name: outName, note, clipped: Boolean(clipMsg), duplicate: Boolean(twin), health: Boolean(healthMsg), player: Boolean(playerMsg), ...(peakDb !== null ? { peakDb } : {}) };
+    return { status: quality && quality.low ? 'WARN' : 'OK', name: outName, file: dest, note, clipped: Boolean(clipMsg), duplicate: Boolean(twin), health: Boolean(healthMsg), player: Boolean(playerMsg), ...(peakDb !== null ? { peakDb } : {}) };
   } catch (err) {
     return { status: 'FAIL', name: baseName, note: err.message };
   } finally {

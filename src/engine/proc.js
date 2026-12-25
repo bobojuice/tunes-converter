@@ -24,7 +24,13 @@ function run(exe, args, { signal, binary = false, maxBytes = 64 * 1024 * 1024, s
     let truncated = false;
     let aborted = false;
     const kill = () => { try { child.kill(); } catch { /* already gone */ } };
-    const onAbort = () => { aborted = true; kill(); };
+    let force = null; // a process that ignores the polite kill is ended for good
+    const onAbort = () => {
+      aborted = true;
+      kill();
+      force = setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* already gone */ } }, 2000);
+      force.unref();
+    };
     if (signal) signal.addEventListener('abort', onAbort, { once: true });
 
     child.stdout.on('data', (d) => {
@@ -46,10 +52,12 @@ function run(exe, args, { signal, binary = false, maxBytes = 64 * 1024 * 1024, s
     });
     child.on('error', (err) => {
       if (signal) signal.removeEventListener('abort', onAbort);
+      clearTimeout(force);
       resolve({ code: -1, stdout: binary ? Buffer.alloc(0) : '', stderr: String(err.message), aborted, truncated });
     });
     child.on('close', (code) => {
       if (signal) signal.removeEventListener('abort', onAbort);
+      clearTimeout(force);
       const buf = Buffer.concat(out);
       resolve({
         code,

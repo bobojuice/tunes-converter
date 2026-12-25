@@ -60,15 +60,43 @@ function classifyDrop(paths, extensions) {
 // One-at-a-time operation slot. take() succeeds synchronously (before any await) or returns null.
 function createSlot() {
   let owner = null;
+  let waiting = [];
   return {
     take() {
       if (owner) return null;
       owner = new AbortController();
       return owner;
     },
-    release(ctrl) { if (owner === ctrl) owner = null; },
+    release(ctrl) {
+      if (!owner || owner !== ctrl) return;
+      owner = null;
+      for (const done of waiting.splice(0)) done();
+    },
+    // Resolves when nothing owns the slot (at once when it is free).
+    idle() { return owner ? new Promise((done) => waiting.push(done)) : Promise.resolve(); },
     abort() { if (owner) owner.abort(); },
     get busy() { return owner !== null; }
+  };
+}
+
+// Holds a quit back while a run is going: abort it, wait until it has cleaned up (or `timeoutMs`), then quit again.
+// Returns the 'before-quit' handler; it returns true when it held the quit back.
+function createQuitGuard({ isBusy, abort, idle, quit, timeoutMs = 4000 }) {
+  let waiting = false;
+  let done = false;
+  return (event) => {
+    if (done || (!waiting && !isBusy())) return false;
+    event.preventDefault(); // also a second quit while we are still waiting
+    if (waiting) return true;
+    waiting = true;
+    abort();
+    let timer;
+    Promise.race([idle(), new Promise((r) => { timer = setTimeout(r, timeoutMs); })]).then(() => {
+      clearTimeout(timer);
+      done = true;
+      quit();
+    });
+    return true;
   };
 }
 
@@ -87,4 +115,4 @@ async function withTerminalEvent(emit, work) {
   }
 }
 
-module.exports = { classifyDrop, resolveDirectory, rendererSettingsChanges, folderToOpen, openMode, createSlot, withTerminalEvent };
+module.exports = { classifyDrop, resolveDirectory, rendererSettingsChanges, folderToOpen, openMode, createSlot, createQuitGuard, withTerminalEvent };

@@ -26,7 +26,11 @@
   let progIndex = 0;
   let progTotal = 0;
   let resultCount = 0;
-  let flags = [];
+  let flags = []; // one per flagged row in the list: { row, mark }
+  let flagSeq = 0; // next cue letter
+  let listStrip = false; // a watch run appended to earlier rows: the overview strip then covers the whole list
+  const rejected = {}; // custom patterns that were not accepted: { typed, was }
+  const LOG_MAX = 1000; // rows (and message lines) kept while watch runs append
   let lastPeak = null;
   let etaSecs = null;
 
@@ -50,6 +54,8 @@
     $('setName').value = preset ? preset.value : 'custom';
     const folder = Array.from($('setFolder').options).find((o) => o.value === s.FolderTemplate);
     $('setFolder').value = folder ? folder.value : 'custom';
+    renderRejected('NameTemplate', 'setName', 'setNameTemplate', 'nameHelp', 'Not accepted. Use only {artist} {title} {album} {albumartist} {track} {year} {genre} with your own text around them.');
+    renderRejected('FolderTemplate', 'setFolder', 'setFolderTemplate', 'folderHelp', 'Not accepted. Use up to 3 levels split with /, with only {artist} {albumartist} {album} {genre} {year} and your own text.');
     renderPresets();
     // WATCHING only while the watch is really running; if it is switched on but cannot run, say why
     const ws = $('watchState');
@@ -70,6 +76,16 @@
     syncPlayable();
     renderSpin();
     drawAll();
+  }
+
+  // a rejected pattern stays on screen with its message until the stored one changes or another choice is made
+  function renderRejected(key, list, input, help, message) {
+    const h = $(help);
+    if (!h.dataset.text) h.dataset.text = h.textContent;
+    if (rejected[key] && rejected[key].was !== settings()[key]) delete rejected[key];
+    if (rejected[key]) { $(list).value = 'custom'; $(input).value = rejected[key].typed; }
+    const text = rejected[key] ? message : h.dataset.text;
+    if (h.textContent !== text) h.textContent = text;
   }
 
   function bitrateList(fmt) { return fmt === 'opus' ? BITRATES.filter((b) => b <= 256) : BITRATES; }
@@ -126,7 +142,9 @@
     const cur = Math.min(progIndex + 1, total);
     $('roTrack').textContent = phase === 'idle' ? '--/--' : phase === 'running' ? `${pad2(cur)}/${pad2(total)}` : `${pad2(Math.min(progIndex, total))}/${pad2(total)}`;
     $('roFormat').textContent = formatReadout();
-    if (phase === 'running' && etaSecs !== null) {
+    if (playState === 'playing' && audio) {
+      showTimeLeft(); // TIME LEFT belongs to the playing track
+    } else if (phase === 'running' && etaSecs !== null) {
       $('roTime').textContent = `${pad2(Math.floor(etaSecs / 60))}:${pad2(etaSecs % 60)}`;
     } else {
       $('roTime').textContent = phase === 'done' ? '00:00' : '--:--';
@@ -320,10 +338,13 @@
     head.style.left = `${(p * 100).toFixed(2)}%`;
   }
 
+  const listRows = () => $('log').querySelectorAll('.row-log');
   function renderRuler() {
     const ruler = $('ruler');
-    const total = progTotal;
-    const key = `${total}`;
+    const rows = listStrip ? listRows().length : 0;
+    const total = listStrip ? Math.max(progTotal, rows) : progTotal;
+    const first = listStrip ? resultCount - rows : 0; // rows dropped from the top of the list
+    const key = `${total}:${first}`;
     if (ruler.dataset.key === key) return;
     ruler.dataset.key = key;
     ruler.textContent = '';
@@ -331,7 +352,7 @@
     const step = Math.max(1, Math.ceil(total / 12));
     for (let n = 1; n <= total; n += step) {
       const s = document.createElement('span');
-      s.textContent = String(n);
+      s.textContent = String(first + n);
       ruler.appendChild(s);
     }
   }
@@ -346,24 +367,28 @@
     else if (res.player) { color = COL.violet; why = 'player check'; }
     else if (['WARN', 'LOW', 'FAKE'].includes(res.status)) { color = COL.pink; why = `quality ${res.status}`; }
     if (!color) return;
-    const n = flags.length;
-    if (row) { row.dataset.flag = String.fromCharCode(65 + (n % 26)); row.dataset.flagColor = color; } // the platter's cue pill reads these
-    flags.push({ at: resultCount - 1, color });
+    const letter = String.fromCharCode(65 + (flagSeq++ % 26));
+    row.dataset.flag = letter; // the platter's cue pill reads these
+    row.dataset.flagColor = color;
     const m = document.createElement('span');
     m.className = 'flag';
     m.style.background = color;
-    m.textContent = String.fromCharCode(65 + (n % 26));
-    m.title = `${m.textContent}: track ${resultCount} - ${why}`;
-    m.dataset.at = String(resultCount - 1);
+    m.textContent = letter;
+    m.title = `${letter}: track ${resultCount} - ${why}`;
+    flags.push({ row, mark: m });
     $('markers').appendChild(m);
     placeFlags();
   }
+  // a marker sits where its row is in the list (or in the run, while the run still has more tracks to come)
   function placeFlags() {
-    const total = Math.max(progTotal, resultCount, 1);
-    for (const m of $('markers').children) m.style.left = `${((Number(m.dataset.at) + 0.5) / total * 100).toFixed(2)}%`;
+    if (!flags.length) return;
+    const at = new Map(Array.from(listRows(), (row, i) => [row, i]));
+    const total = Math.max(progTotal, at.size, 1);
+    for (const f of flags) f.mark.style.left = `${((at.get(f.row) + 0.5) / total * 100).toFixed(2)}%`;
   }
   function clearFlags() {
     flags = [];
+    flagSeq = 0;
     $('markers').textContent = '';
   }
 
@@ -378,12 +403,32 @@
   function showLog() {
     if ($('log').hidden) { $('empty').hidden = true; $('log').hidden = false; }
   }
+  const atEnd = (box) => box.scrollTop + box.clientHeight >= box.scrollHeight - 24;
   function addLine(el) {
     showLog();
     const box = $('log').parentElement;
-    const stick = box.scrollTop + box.clientHeight >= box.scrollHeight - 24;
+    const stick = atEnd(box);
     $('log').appendChild(el);
+    if (watchRun) trimLog();
     if (stick) box.scrollTop = box.scrollHeight;
+  }
+  // watch runs only append: keep the newest LOG_MAX rows and message lines, and never drop the playing row
+  function trimLog() {
+    for (const kind of ['.row-log', '.msg']) {
+      const list = $('log').querySelectorAll(kind);
+      let extra = list.length - LOG_MAX;
+      for (let i = 0; extra > 0 && i < list.length; i++) {
+        if (list[i] === playRow) continue;
+        list[i].remove();
+        extra -= 1;
+        listStrip = true; // the strip now covers what is left of the list
+      }
+    }
+    flags = flags.filter((f) => {
+      if ($('log').contains(f.row)) return true;
+      f.mark.remove();
+      return false;
+    });
   }
   function addMessage(text, level) {
     const d = document.createElement('div');
@@ -477,6 +522,7 @@
     if (RANGES.includes(sr)) tempoRange = sr;
   } catch (err) { /* storage unavailable: keep the default */ }
   let ovDrag = false;
+  let wdown = null; // the big waveform is being held: { x, t, w, l, moved }
   let volume = 100;
   try {
     const saved = localStorage.getItem(VOL_KEY);
@@ -507,6 +553,10 @@
     ctLast = -1;
     updateTime();
   }
+
+  // dragging stops just short of the end, so the track cannot finish (and the next one start) under the pointer
+  const dragMax = () => Math.max(0, dur() - 0.25);
+  const dragTo = (t) => seekTo(Math.min(t, dragMax()));
 
   function setPlayStatus(text) {
     if (ourStatus === null) savedStatus = $('status').textContent;
@@ -557,10 +607,13 @@
     if (txt !== lastTime) {
       lastTime = txt;
       $('playTime').textContent = txt;
-      // the TIME LEFT readout counts down the playing track (the conversion estimate comes back when playback stops)
-      const left = Math.max(0, Math.round(dur() - audio.currentTime));
-      if (Number.isFinite(left)) $('roTime').textContent = `${pad2(Math.floor(left / 60))}:${pad2(left % 60)}`;
+      showTimeLeft();
     }
+  }
+  // the TIME LEFT readout counts down the playing track (the conversion estimate comes back when playback stops)
+  function showTimeLeft() {
+    const left = Math.max(0, Math.round(dur() - audio.currentTime));
+    if (Number.isFinite(left)) $('roTime').textContent = `${pad2(Math.floor(left / 60))}:${pad2(left % 60)}`;
   }
 
   function setVolume(v, persist) {
@@ -805,6 +858,7 @@
     miniCache = null;
     lastMiniCol = -1;
     ovDrag = false;
+    wdown = null;
     jog = null;
     $('track').classList.remove('scrub');
     $('track').style.removeProperty('--oa');
@@ -866,6 +920,8 @@
     updateTime();
     const loop = () => {
       if (playState !== 'playing') { eqRaf = 0; return; }
+      // held still at the end while the audio runs on
+      if ((ovDrag || (wdown && (wdown.moved || !wf))) && audio.currentTime > dragMax()) seekTo(dragMax());
       updateTime();
       drawPlay();
       const mw = $('mini').clientWidth;
@@ -1065,19 +1121,25 @@
 
   // A run started by the folder watch (no START click): the window shows it like a normal run, then goes back to idle.
   let watchRun = false;
+  let runMessage = ''; // last message of the START run: the title if it ends without 'done'
   function beginWatchRun() {
     watchRun = true;
     setRunning(true);
     runStart = Date.now();
-    clearLog();
-    clearFlags();
-    resultCount = 0;
+    listStrip = listRows().length > 0; // earlier rows, their flags and the track being played all stay
     lastPeak = null;
     phase = 'running';
     setProgress(0, 0);
     renderMeter();
   }
+  // While a track plays during a watch run the title stays on the track; the run's text shows once playback stops.
+  const trackTitle = () => ourStatus !== null && $('status').textContent === ourStatus;
+  function batchStatus(text) {
+    if (watchRun && trackTitle()) savedStatus = text;
+    else $('status').textContent = text;
+  }
   function endWatchRun() {
+    if ((trackTitle() ? savedStatus : $('status').textContent) === 'Stopping...') batchStatus('Stopped.');
     watchRun = false;
     ranOnce = true;
     setRunning(false);
@@ -1089,12 +1151,13 @@
     if (ev.type === 'message' && !running && /^Watching: new file /.test(ev.text)) beginWatchRun();
     if (ev.type === 'message') {
       addMessage(ev.text, ev.level);
+      if (running && !watchRun) runMessage = ev.text;
+      if (ev.level === 'summary' || ev.level === 'error') batchStatus(ev.text);
       if (watchRun && ev.level === 'error' && progTotal === 0) { phase = 'failed'; endWatchRun(); }
-      if (ev.level === 'summary' || ev.level === 'error') $('status').textContent = ev.text;
     } else if (ev.type === 'progress') {
       setProgress(ev.index, ev.total);
       // the screen title is the file being converted
-      if (ev.text) $('status').textContent = /^Converting \d+ of/.test(ev.text) && ev.file ? ev.file : ev.text;
+      if (ev.text) batchStatus(/^Converting \d+ of/.test(ev.text) && ev.file ? ev.file : ev.text);
     } else if (ev.type === 'result') {
       resultCount += 1;
       const logRow = addResult(ev);
@@ -1110,8 +1173,8 @@
       etaSecs = null;
       renderReadouts();
       drawAll();
-      $('status').textContent = ev.summary;
-      if (settings().OpenWhenDone && !ev.stopped) window.tc.openFolder('out');
+      batchStatus(ev.summary);
+      if (settings().OpenWhenDone && !ev.stopped && !watchRun) window.tc.openFolder('out'); // no window popping up per arriving file
       if (watchRun) endWatchRun();
     }
   }
@@ -1228,7 +1291,10 @@
       save({ Bitrate: cycle(bitrateList(s.Format), shownBitrate(s)) });
     });
     // MENU swaps the main view for the menu page (same window); BACK / Escape returns. Nothing in the main view is torn down.
+    let logAtEnd = true; // a hidden list measures 0, so note where it was before the menu covers it
     const setMenu = (open) => {
+      const box = $('log').parentElement;
+      if (open && !$('mainView').hidden) logAtEnd = atEnd(box);
       $('panel').hidden = !open;
       $('mainView').hidden = open;
       $('gear').textContent = open ? 'BACK' : 'MENU';
@@ -1241,6 +1307,7 @@
         $('gear').focus();
         fitZoom(true);
         drawAll();
+        if (logAtEnd) box.scrollTop = box.scrollHeight;
       }
     };
     $('gear').addEventListener('click', () => setMenu($('panel').hidden));
@@ -1248,6 +1315,7 @@
       if (e.key === 'Escape' && !$('panel').hidden && !$('firstRun').open) { e.preventDefault(); setMenu(false); }
     });
     $('setName').addEventListener('change', async () => {
+      delete rejected.NameTemplate;
       if ($('setName').value === 'custom') {
         for (const el of document.querySelectorAll('#panel [data-show="custom"]')) el.hidden = false;
         $('setNameTemplate').focus();
@@ -1258,9 +1326,12 @@
     $('setNameTemplate').addEventListener('change', async () => {
       const typed = $('setNameTemplate').value.trim();
       await save({ NameTemplate: typed });
-      if (settings().NameTemplate !== typed) $('nameHelp').textContent = 'Not accepted. Use only {artist} {title} {album} {albumartist} {track} {year} {genre} with your own text around them.';
+      if (settings().NameTemplate === typed) delete rejected.NameTemplate;
+      else rejected.NameTemplate = { typed, was: settings().NameTemplate };
+      render();
     });
     $('setFolder').addEventListener('change', async () => {
+      delete rejected.FolderTemplate;
       if ($('setFolder').value === 'custom') {
         for (const el of document.querySelectorAll('#panel [data-show="fcustom"]')) el.hidden = false;
         $('setFolderTemplate').focus();
@@ -1271,7 +1342,9 @@
     $('setFolderTemplate').addEventListener('change', async () => {
       const typed = $('setFolderTemplate').value.trim();
       await save({ FolderTemplate: typed });
-      if (settings().FolderTemplate !== typed) $('folderHelp').textContent = 'Not accepted. Use up to 3 levels split with /, with only {artist} {albumartist} {album} {genre} {year} and your own text.';
+      if (settings().FolderTemplate === typed) delete rejected.FolderTemplate;
+      else rejected.FolderTemplate = { typed, was: settings().FolderTemplate };
+      render();
     });
     $('browseSecond').addEventListener('click', async () => {
       const p = await window.tc.pickFolder({ title: 'Choose where to save the second copy', defaultPath: $('setSecondOut').value });
@@ -1280,7 +1353,7 @@
     $('presetList').addEventListener('change', async () => {
       const p = (settings().Presets || []).find((x) => x.name === $('presetList').value);
       $('presetMsg').textContent = '';
-      if (p) { await save(p.options); $('presetMsg').textContent = `Loaded "${p.name}".`; }
+      if (p) { delete rejected.NameTemplate; delete rejected.FolderTemplate; await save(p.options); $('presetMsg').textContent = `Loaded "${p.name}".`; }
       renderPresets();
     });
     $('presetSave').addEventListener('click', savePreset);
@@ -1326,11 +1399,20 @@
     fitZoom(true);
     $('start').addEventListener('click', async () => {
       if (running) return;
+      const missing = !droppedCount && !$('inDir').value.trim() ? ['inDir', 'Pick a songs folder first.']
+        : !$('outDir').value.trim() ? ['outDir', 'Pick an output folder first.'] : null;
+      if (missing) {
+        $('status').textContent = missing[1];
+        $(missing[0]).focus();
+        return;
+      }
       setRunning(true);
       runStart = Date.now();
       clearLog();
       clearFlags();
       resultCount = 0;
+      listStrip = false;
+      runMessage = '';
       lastPeak = null;
       phase = 'running';
       setProgress(0, 0);
@@ -1343,7 +1425,11 @@
         $('status').textContent = `ERROR: ${err.message}`;
       } finally {
         ranOnce = true;
-        if (phase === 'running') phase = 'failed'; // no 'done' event: the run never started (error is in the log)
+        if (phase === 'running') { // no 'done' event: the run never started (the reason is in the log)
+          phase = 'failed';
+          const title = $('status').textContent;
+          if (title === 'Starting...' || title === 'Stopping...') $('status').textContent = runMessage || (title === 'Stopping...' ? 'Stopped.' : 'Nothing was converted.');
+        }
         setDropped(0);
         setRunning(false);
         renderReadouts();
@@ -1465,7 +1551,7 @@
       if (d > Math.PI) d -= 2 * Math.PI;
       else if (d < -Math.PI) d += 2 * Math.PI;
       jog.last = a;
-      jog.t = clamp(jog.t + (d / (2 * Math.PI)) * 1.8, 0, dur());
+      jog.t = clamp(jog.t + (d / (2 * Math.PI)) * 1.8, 0, dragMax());
       pockAng += d * 180 / Math.PI; // the finger-nub band turns with the pointer
       plat.style.setProperty('--pa', `${pockAng.toFixed(1)}deg`);
       seekTo(jog.t);
@@ -1499,13 +1585,13 @@
       if (playState !== 'playing' || !(dur() > 0) || e.button !== 0) return;
       ovDrag = true;
       try { ov.setPointerCapture(e.pointerId); } catch (err) { /* seek still works */ }
-      seekTo(ovFrac(e) * dur());
+      dragTo(ovFrac(e) * dur());
       ovShow(e);
     });
     ov.addEventListener('pointermove', (e) => {
       if (playState !== 'playing') return;
       ovShow(e);
-      if (ovDrag) seekTo(ovFrac(e) * dur());
+      if (ovDrag) dragTo(ovFrac(e) * dur());
     });
     const ovEnd = (e) => {
       if (!ovDrag) return;
@@ -1516,21 +1602,20 @@
     ov.addEventListener('pointercancel', ovEnd);
     ov.addEventListener('pointerleave', () => { if (!ovDrag) $('ovTip').hidden = true; });
     // big canvas: click jumps relative to the centre line, drag scrubs like a platter
-    let wdown = null;
     const wave = $('wave');
     wave.addEventListener('pointerdown', (e) => {
       if (playState !== 'playing' || !(dur() > 0) || e.button !== 0) return;
       const r = wave.getBoundingClientRect();
       wdown = { x: e.clientX, t: audio.currentTime, w: r.width || 1, l: r.left, moved: false };
       try { wave.setPointerCapture(e.pointerId); } catch (err) { /* seek still works */ }
-      if (!wf) seekTo(clamp((e.clientX - r.left) / wdown.w, 0, 1) * dur());
+      if (!wf) dragTo(clamp((e.clientX - r.left) / wdown.w, 0, 1) * dur());
     });
     wave.addEventListener('pointermove', (e) => {
       if (!wdown) return;
       const dx = e.clientX - wdown.x;
       if (Math.abs(dx) > 3) wdown.moved = true;
-      if (!wf) seekTo(clamp((e.clientX - wdown.l) / wdown.w, 0, 1) * dur());
-      else if (wdown.moved) seekTo(wdown.t - (dx / wdown.w) * WIN);
+      if (!wf) dragTo(clamp((e.clientX - wdown.l) / wdown.w, 0, 1) * dur());
+      else if (wdown.moved) dragTo(wdown.t - (dx / wdown.w) * WIN);
     });
     wave.addEventListener('pointerup', (e) => {
       if (wdown && wf && !wdown.moved) seekTo(wdown.t + ((e.clientX - wdown.l) / wdown.w - 0.5) * WIN);
@@ -1559,7 +1644,7 @@
     // a focused button would also "click" on Space release: keep that from stopping the track
     document.addEventListener('keyup', (e) => { if ((e.key === ' ' || e.code === 'Space') && keyOk(e)) e.preventDefault(); });
     window.addEventListener('beforeunload', () => { try { window.tc.playStop(); } catch (err) { /* closing anyway */ } });
-    $('stop').addEventListener('click', () => { $('status').textContent = 'Stopping...'; window.tc.stop(); });
+    $('stop').addEventListener('click', () => { batchStatus('Stopping...'); window.tc.stop(); });
     $('openOut').addEventListener('click', () => window.tc.openFolder('out'));
     // ---- drag and drop ----
     let dragDepth = 0;
@@ -1614,10 +1699,12 @@
       $('download').disabled = true;
       $('stop').disabled = false;
       $('dlStatus').textContent = 'Starting download...';
+      const title = $('status').textContent;
       const r = await window.tc.downloadFfmpeg();
       downloading = false;
       $('download').disabled = false;
       $('stop').disabled = !running;
+      if (!running && $('status').textContent === 'Stopping...') $('status').textContent = title;
       if (r.ok) { $('dlStatus').textContent = ''; applyFfmpeg({ found: r.found, mp3: r.mp3, path: r.path }); }
       else $('dlStatus').textContent = r.error || 'Download failed.';
     });

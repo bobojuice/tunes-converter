@@ -76,7 +76,7 @@ it once. When it is missing, the app shows a yellow box that tells you exactly w
 | ------ | --- |
 | **Windows** | Press **Download ffmpeg** in the yellow box (about 100 MB from <https://www.gyan.dev/ffmpeg/builds/>, checked against the checksum published there; nothing is installed). Or put `ffmpeg.exe` and `ffprobe.exe` in the `bin` folder next to the app. |
 | **macOS** | Install [Homebrew](https://brew.sh), then run `brew install ffmpeg` in Terminal. The app's yellow box has **Get Homebrew** and **Copy command** buttons: paste the command into the Terminal app (Cmd+Space, type Terminal), press Return, then press **Check again**. |
-| **Linux** | `sudo apt install ffmpeg` (Debian/Ubuntu), `sudo dnf install ffmpeg` (Fedora, needs RPM Fusion), or `sudo pacman -S ffmpeg` (Arch). The app's yellow box has **Get Homebrew** and **Copy command** buttons: paste the command into the Terminal app (Cmd+Space, type Terminal), press Return, then press **Check again**. |
+| **Linux** | `sudo apt install ffmpeg` (Debian/Ubuntu), `sudo dnf install ffmpeg` (Fedora, needs RPM Fusion), or `sudo pacman -S ffmpeg` (Arch), then press **Check again** in the app's yellow box. |
 
 Already have ffmpeg somewhere else? Press **Locate ffmpeg...** and choose the folder that contains `ffmpeg` and
 `ffprobe`. The app also checks its own `bin` folder and your `PATH` (and the usual Homebrew folders on macOS).
@@ -84,13 +84,13 @@ Already have ffmpeg somewhere else? Press **Locate ffmpeg...** and choose the fo
 ## Use it
 
 1. Open Tunes Converter.
-2. **Songs folder:** click **Browse** and choose the folder with your music (files directly in it are converted;
-   subfolders are not searched).
-3. **Save to:** choose where the converted files go. It must be a different folder from the songs folder. It is created
+2. **FROM:** click **BROWSE** and choose the folder with your music. Files directly in it are converted; switch on the
+   **SUBFOLDERS** key to include its sub-folders.
+3. **TO:** choose where the converted files go. It must be a different folder from the songs folder. It is created
    if it does not exist.
-4. Press **START**. The progress bar and log show each file as it finishes.
-5. **Stop** ends the batch after cancelling the current file cleanly (no half-written files are left behind).
-6. **Open output folder** jumps to the results.
+4. Press **START**. The platter and the list show each file as it finishes.
+5. **STOP** ends the batch after cancelling the current file cleanly (no half-written files are left behind).
+6. **OPEN FOLDER** jumps to the results.
 
 **Menu:** the **MENU** button (top right) opens the menu page, which holds every option (the **BACK** button, or the Escape key, returns to the converter), including keeping cover art, full artist names and opening the folder when finished.
 
@@ -171,11 +171,11 @@ estimates the likely real quality:
 
 Two options control it. Click the **QUALITY** box on the display (or use the **MENU**) to change them:
 
-- **Quality check:** `off`, `warn` or `skip fakes`.
-  - `off`: no check (fastest).
-  - `warn` (default): every file is converted, but low-quality files are flagged in the log.
-  - `skip fakes`: files below your minimum are **not converted**. Nothing is deleted; your originals stay where they are.
-- **Minimum** (in the MENU): the lowest real quality you accept: 320, 256, 224, 192, 160 or 128 kbps. Use 320 for strict, or 256 for
+- **Quality check:** off, warn or skip.
+  - **Off:** no check (fastest).
+  - **Warn** (default): every file is converted, but low-quality files are flagged in the log.
+  - **Skip:** files below your minimum are **not converted**. Nothing is deleted; your originals stay where they are.
+- **Minimum quality** (in the MENU): the lowest real quality you accept: 320, 256, 224, 192, 160 or 128 kbps. Use 320 for strict, or 256 for
   hard-to-find tracks you are willing to accept at a slightly lower level.
 
 What you will see in the log:
@@ -261,7 +261,7 @@ in `last-run.log` in the same folder.
 | Linux: window never appears / "sandbox" error | The app keeps Chromium's sandbox on. If your system cannot start it (some containers, restricted user namespaces), run once with `--no-sandbox` as a last resort. |
 | Windows SmartScreen warning | The app is unsigned. **More info > Run anyway**. |
 | Linux: AppImage will not start | Install `libfuse2`, or run with `--appimage-extract-and-run`. |
-| "No music files found" | Files must be directly inside the songs folder (not in sub-folders) and have a supported extension. |
+| "No music files found" | Files must have a supported extension and be directly inside the songs folder, unless **SUBFOLDERS** is on. |
 | Everything shows SKIP | Those files already exist in the output folder from an earlier run. Choose a new output folder or delete the old results. |
 | A file shows FAIL | The reason is next to it. Usually the file is damaged or not real audio. The rest of the batch still runs. |
 | File names look wrong | Names come from the file's tags. Fix the artist/title tags in a tag editor, then convert again into a fresh folder. |

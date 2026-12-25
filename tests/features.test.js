@@ -221,8 +221,9 @@ test('batch: with joining off, artist tags that live on the stream (Opus) surviv
     const r = await runBatch({ inDir, outDir: out, settings: { ...base, Format: format, QualityCheck: 'off', JoinArtists: false }, tools, signal: sig(), onEvent: () => {} });
     assert.equal(r.counts.OK, 1, format);
     const file = path.join(out, fs.readdirSync(out)[0]);
-    const tags = spawnSync(tools.ffprobe, ['-v', 'error', '-show_entries', 'format_tags=artist,album_artist:stream_tags=artist,album_artist', '-of', 'default=nw=1', file], { encoding: 'utf8' }).stdout;
+    const tags = spawnSync(tools.ffprobe, ['-v', 'error', '-show_entries', 'format_tags=artist,album_artist,title:stream_tags=artist,album_artist,title', '-of', 'default=nw=1', file], { encoding: 'utf8' }).stdout;
     assert.match(tags, /artist=A;B/i, format);
     assert.match(tags, /album_artist=C;D/i, format);
+    assert.match(tags, /title=T$/im, format);
   }
 });

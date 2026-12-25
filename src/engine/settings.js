@@ -117,7 +117,24 @@ function load(file, base) {
   }
 }
 
+// A settings file that cannot be read is about to be replaced: keep a copy, so the presets in it are not lost.
+function backupBroken(file) {
+  try {
+    const text = fs.readFileSync(file, 'utf8');
+    if (!text.trim()) return;
+    try {
+      const raw = JSON.parse(text);
+      if (raw && typeof raw === 'object' && !Array.isArray(raw)) return;
+    } catch { /* broken */ }
+    const d = new Date();
+    const two = (n) => String(n).padStart(2, '0');
+    const stamp = `${d.getFullYear()}${two(d.getMonth() + 1)}${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}${two(d.getSeconds())}`;
+    fs.copyFileSync(file, `${file}.broken-${stamp}`, fs.constants.COPYFILE_EXCL);
+  } catch { /* best effort */ }
+}
+
 function save(file, base, changes) {
+  backupBroken(file);
   const next = merge(load(file, base), changes);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.tmp`;

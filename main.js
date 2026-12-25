@@ -15,17 +15,18 @@ const { findTools, hasMp3Encoder } = require('./src/engine/tools');
 const { runBatch } = require('./src/engine/batch');
 const { buildReport, writeReport } = require('./src/engine/report');
 const presetshare = require('./src/engine/presetshare');
-const { createWatcher, watchAction, watchOutDirs } =require('./src/engine/watcher');
+const { createWatcher, watchAction, watchOutDirs } = require('./src/engine/watcher');
 const { downloadFfmpeg } = require('./src/engine/download');
 
 let win = null;
-const { rendererSettingsChanges, folderToOpen, openMode, createSlot, classifyDrop, withTerminalEvent } = require('./src/engine/guards');
+const { rendererSettingsChanges, folderToOpen, openMode, createSlot, createQuitGuard, classifyDrop, withTerminalEvent } = require('./src/engine/guards');
 const { EXTENSIONS } = require('./src/engine/batch');
 const { fetchLatest } = require('./src/engine/update');
 
 const batchSlot = createSlot();
 let droppedFiles = [];
 let dlAbort = null;
+let quitting = false;
 
 // Where settings and the log live: next to the app on Windows (unzipped copy), otherwise the user's app-data folder.
 function dataDir() {
@@ -75,13 +76,14 @@ function trusted(event) {
 // The shared run: used by START and by the folder watcher. The caller owns the slot (`ctrl`).
 // A watch run has no START click waiting for a result, so every way it can end (early return, cancel, error) must still
 // send the window a terminal event; withTerminalEvent guarantees that. START runs behave as before.
-function executeBatch({ ctrl, s, inputs, resetLog, watch = false }) {
+// `outputs` (watch runs only) collects the source files that got an output written.
+function executeBatch({ ctrl, s, inputs, resetLog, watch = false, outputs }) {
   const emit = (ev) => send('batch:event', ev);
   if (!watch) return runExecute({ ctrl, s, inputs, resetLog }, emit);
-  return withTerminalEvent(emit, (onEv) => runExecute({ ctrl, s, inputs, resetLog }, onEv));
+  return withTerminalEvent(emit, (onEv) => runExecute({ ctrl, s, inputs, resetLog, outputs }, onEv));
 }
 
-async function runExecute({ ctrl, s, inputs, resetLog }, emit) {
+async function runExecute({ ctrl, s, inputs, resetLog, outputs }, emit) {
   const t = await toolState(s);
   if (ctrl.signal.aborted) return { ok: false, cancelled: true };
   if (resetLog) { try { fs.writeFileSync(paths().log, ''); } catch { /* best effort */ } }
@@ -92,7 +94,11 @@ async function runExecute({ ctrl, s, inputs, resetLog }, emit) {
     if (ev.type === 'result') { results.push(ev); appendLog(`${ev.status.padEnd(6)}${ev.name}  ${ev.note}`); }
     emit(ev);
   };
-  const r = await runBatch({ inDir: s.In, outDir: s.Out, settings: s, tools: t.tools, signal: ctrl.signal, inputs, onEvent });
+  const onWritten = ({ source, file }) => {
+    if (watcher) watcher.ignore(file); // our own file in the songs folder is not a new song
+    if (outputs) outputs.add(source);
+  };
+  const r = await runBatch({ inDir: s.In, outDir: s.Out, settings: s, tools: t.tools, signal: ctrl.signal, inputs, onEvent, onWritten });
   if (s.SaveReport && results.length) saveRunReport(s, results, startedAt, r, onEvent);
   return r;
 }
@@ -132,6 +138,7 @@ function stopWatcher() {
 }
 
 function syncWatcher() {
+  if (quitting) return;
   const s = current();
   const act = watchAction(s, { hasWatcher: Boolean(watcher), key: watchKey, missing: watchMissing });
   if (act.action === 'stop') { stopWatcher(); setWatchInfo(act.info); return; }
@@ -140,6 +147,7 @@ function syncWatcher() {
   setWatchInfo(act.info);
   watchKey = act.key;
   watchMissing = !act.info.active;
+  const outputs = new Set(); // sources this watch session wrote an output for; dropped with the watcher
   watcher = createWatcher({
     dir: s.In, recurse: s.Recurse, outDir: watchOutDirs(s),
     isBusy: () => batchSlot.busy,
@@ -148,12 +156,25 @@ function syncWatcher() {
       watchMissing = gone;
       setWatchInfo(gone ? { active: false, reason: 'songs folder missing' } : { active: true, reason: '' });
     },
-    onFiles: async (files) => {
+    onWaiting: (f) => {
+      const text = `${path.basename(f)} cannot be opened yet (still being copied, or no permission). Waiting for it.`;
+      appendLog(text);
+      send('batch:event', { type: 'message', text, level: 'info' });
+    },
+    onFiles: async (found, again) => {
+      // A converted file that grew is only reported: outputs are never deleted or replaced.
+      const files = found.filter((f) => !(again.has(f) && outputs.has(f)));
+      for (const f of found.filter((f) => !files.includes(f))) {
+        const text = `${path.basename(f)} grew after it was converted. If it was still being copied, delete the converted file and press START.`;
+        appendLog(text);
+        send('batch:event', { type: 'message', text, level: 'info' });
+      }
+      if (!files.length) return;
       const ctrl = batchSlot.take();
       if (!ctrl) return; // cannot happen after isBusy(); the files stay handled rather than looping
       try {
         for (const f of files) send('batch:event', { type: 'message', text: `Watching: new file ${path.basename(f)}`, level: 'info' });
-        await executeBatch({ ctrl, s: current(), inputs: files.map((f) => ({ full: f, rel: path.dirname(path.relative(s.In, f)).replace(/^\.$/, '') })), resetLog: false, watch: true });
+        await executeBatch({ ctrl, s: current(), inputs: files.map((f) => ({ full: f, rel: path.dirname(path.relative(s.In, f)).replace(/^\.$/, '') })), resetLog: false, watch: true, outputs });
       } catch (err) {
         send('batch:event', { type: 'message', text: `ERROR: ${err.message}`, level: 'error' });
       } finally {
@@ -312,6 +333,14 @@ function registerIpc() {
     if (!trusted(event)) return { ok: false };
     const ctrl = batchSlot.take(); // reserved before any await, so Stop works during preparation and starts cannot overlap
     if (!ctrl) return { ok: false };
+    // An empty box must not silently mean the folder saved last time (settings ignore an empty string).
+    const empty = (v) => typeof v !== 'string' || !v.trim();
+    const missing = !useDropped && empty(inDir) ? 'a songs folder' : empty(outDir) ? 'an output folder' : '';
+    if (missing) {
+      send('batch:event', { type: 'message', text: `ERROR: pick ${missing}.`, level: 'error' });
+      batchSlot.release(ctrl);
+      return { ok: false };
+    }
     const inputs = useDropped ? droppedFiles.slice() : undefined; // snapshot before any await; [] means "nothing selected"
     try {
       const s = settings.save(paths().settings, base(), { In: inDir, Out: outDir });
@@ -446,7 +475,19 @@ function start() {
     disposePlayer();
     app.quit();
   });
-  app.on('before-quit', () => { stopWatcher(); disposePlayer(); });
+  const holdQuit = createQuitGuard({
+    isBusy: () => batchSlot.busy,
+    abort: () => batchSlot.abort(),
+    idle: () => batchSlot.idle(),
+    quit: () => app.quit()
+  });
+  app.on('before-quit', (event) => {
+    quitting = true; // the folder watch cannot come back and start a new run
+    stopWatcher();
+    disposePlayer();
+    if (dlAbort) dlAbort.abort();
+    holdQuit(event);
+  });
   playback.sweepStale();
   return app.whenReady().then(() => {
     protocol.handle('tcplay', tcplayHandler);
