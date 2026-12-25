@@ -176,7 +176,7 @@ h1 { margin: 0; font: 600 26px/1.1 var(--cond); letter-spacing: 0.14em; text-tra
 .knob-ticks b { position: absolute; width: 4px; height: 4px; border-radius: 50%; background: #4a505a; }
 .knob-ticks b.on { background: #fff; box-shadow: 0 0 4px rgba(255, 255, 255, 0.6); }
 /* metal knob: the picture is the whole knob and turns with --ang; the value sits below it */
-.knob .ptr { position: absolute; left: 0; top: 0; width: 72px; height: 72px; transform-origin: 36px 36px; transform: rotate(var(--ang, -45deg)); background: url(img/knob.webp) center / 100% 100% no-repeat; filter: drop-shadow(0 3px 2.5px rgba(0, 0, 0, 0.75)); }
+.knob .ptr { border-radius: 50%; position: absolute; left: 0; top: 0; width: 72px; height: 72px; transform-origin: 36px 36px; transform: rotate(var(--ang, -45deg)); background: url(img/knob.webp) center / 100% 100% no-repeat; filter: drop-shadow(0 3px 2.5px rgba(0, 0, 0, 0.75)); }
 .knob:hover:not(:disabled) .ptr { filter: drop-shadow(0 3px 2.5px rgba(0, 0, 0, 0.75)) brightness(1.12); }
 .knob .kval { position: absolute; left: 16px; top: 70px; width: 40px; text-align: center; font: 500 12px/12px var(--mono); color: #fff; }
 .knob:disabled { opacity: 0.6; }
@@ -353,7 +353,7 @@ h1 { margin: 0; font: 600 26px/1.1 var(--cond); letter-spacing: 0.14em; text-tra
 .narrow .log-head, .narrow .row-log { grid-template-columns: 58px 70px minmax(0, 1fr); }
 .narrow .log-head span:nth-child(4) { display: none; }
 .narrow .row-log .note { grid-column: 3; }
-.narrow .opt { font-size: 10.5px; }
+.narrow .opt { font-size: 10.5px; letter-spacing: 0; }
 .tiny .platter { transform: scale(0.85); }
 
 /* Last resort: even at the smallest zoom the content does not fit (very short work area, banner showing): let the page scroll. */
