@@ -150,18 +150,18 @@ h1 { margin: 0; font: 600 26px/1.1 var(--cond); letter-spacing: 0.14em; text-tra
 .sec { display: flex; align-items: center; gap: 10px; font: 500 13px var(--cond); letter-spacing: 0.2em; color: var(--muted); }
 .sec i { flex: 1; height: 1px; background: #25282e; }
 .pads { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
+/* rubber pads: the picture is a 9-slice frame, so it is not stretched at any width */
 .pad {
-  height: 54px; border-radius: 6px; border: 1px solid #2f343c; background: #21252b; color: #9aa0a9;
-  box-shadow: var(--sh-up);
-  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px;
-  font-size: 13px; font-weight: 600; letter-spacing: 0.04em; padding: 0;
+  height: 54px; border: 9px solid transparent; border-radius: 6px; border-image: url(img/pad.webp) 34 fill / 9px stretch; background: none; color: #a9afb8;
+  box-shadow: 0 3px 5px rgba(0, 0, 0, 0.7), 0 0 0 1px #050607;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  font-size: 14px; font-weight: 600; letter-spacing: 0.04em; padding: 0;
 }
-.pad .led { width: 22px; height: 3px; border-radius: 2px; background: var(--edge); }
-.pad:hover:not(:disabled) { border-color: #3a3f47; }
-.pad:active:not(:disabled), .opt:active:not(:disabled) { transform: translateY(1px); background: #171a1f; box-shadow: var(--sh-dn); }
-.pad[aria-pressed="true"] { border-color: var(--blue); color: #fff; background: #262a31; box-shadow: 0 0 0 1px #050607, 0 0 0 2px rgba(0, 0, 0, 0.55), 0 3px 5px rgba(0, 0, 0, 0.75), 0 1px 1px rgba(0, 0, 0, 0.9), 0 0 6px rgba(46, 167, 255, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.07), inset 0 -1px 0 rgba(0, 0, 0, 0.4); }
-.pad[aria-pressed="true"]:active:not(:disabled), .opt[aria-pressed="true"]:active:not(:disabled) { background: #1b1e24; }
-.pad[aria-pressed="true"] .led { background: var(--blue); box-shadow: 0 0 10px var(--blue); }
+.pad:hover:not(:disabled) { filter: brightness(1.12); }
+.pad:active:not(:disabled) { transform: translateY(1px); filter: brightness(0.85); }
+.opt:active:not(:disabled) { transform: translateY(1px); background: #171a1f; box-shadow: var(--sh-dn); }
+.pad[aria-pressed="true"] { border-image-source: url(img/pad-blue.webp); color: #fff; box-shadow: 0 3px 5px rgba(0, 0, 0, 0.7), 0 0 9px rgba(46, 167, 255, 0.45); }
+.opt[aria-pressed="true"]:active:not(:disabled) { background: #1b1e24; }
 .pad:disabled:not([aria-pressed="true"]) { opacity: 0.55; }
 
 .level { display: flex; align-items: center; gap: 22px; }
