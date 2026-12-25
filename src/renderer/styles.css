@@ -247,21 +247,16 @@ h1 { margin: 0; font: 600 26px/1.1 var(--cond); letter-spacing: 0.14em; text-tra
 .fill { position: absolute; width: 0; height: 0; overflow: hidden; }
 
 .actions { display: flex; align-items: center; gap: 14px; }
-/* coloured ring around a brushed silver cap (like the CDJ CUE / PLAY buttons) */
+/* coloured ring around a brushed silver cap (like the CDJ CUE / PLAY buttons): the whole button is a picture, 62px in a 56px box */
 .ringbtn {
-  width: 56px; height: 56px; border-radius: 50%; border: 4px solid; font-size: 11px; font-weight: 700; letter-spacing: 0.1em; padding: 0; color: #1a1d22;
-  background:
-    radial-gradient(circle at 50% 30%, rgba(255, 255, 255, 0.3) 0, rgba(255, 255, 255, 0) 62%),
-    conic-gradient(from 10deg, #aeb4bc, #eef1f4 10%, #a5abb3 22%, #e3e7eb 35%, #979ea6 48%, #eceff2 61%, #a9afb7 74%, #e6e9ed 87%, #aeb4bc);
-  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.55);
-  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.85), inset 0 -2px 3px rgba(0, 0, 0, 0.3), 0 3px 5px rgba(0, 0, 0, 0.65), 0 0 7px rgba(0, 0, 0, 0.35);
+  width: 62px; height: 62px; margin: -3px; border: 0; border-radius: 50%; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; padding: 0; color: #1a1d22;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.55); box-shadow: 0 3px 6px rgba(0, 0, 0, 0.7);
 }
-.ringbtn.go { border-color: var(--green); }
+.ringbtn.go { background: url(img/go.webp) center / 100% 100% no-repeat; }
+.ringbtn.halt { background: url(img/halt.webp) center / 100% 100% no-repeat; }
 .ringbtn:hover:not(:disabled) { filter: brightness(1.07); }
-.ringbtn:active:not(:disabled) { transform: translateY(1px); filter: brightness(0.9); box-shadow: inset 0 3px 6px rgba(0, 0, 0, 0.55), 0 0 2px rgba(0, 0, 0, 0.4); }
-.ringbtn.go:disabled { border-color: #1f5a38; filter: brightness(0.42) saturate(0.6); }
-.ringbtn.halt { border-color: var(--orange); }
-.ringbtn.halt:disabled { border-color: #3a3f47; filter: brightness(0.42) saturate(0.6); box-shadow: 0 2px 3px rgba(0, 0, 0, 0.5); }
+.ringbtn:active:not(:disabled) { transform: translateY(1px); filter: brightness(0.9); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.7); }
+.ringbtn:disabled { background: url(img/dead.webp) center / 100% 100% no-repeat; color: #a3a9b1; text-shadow: 0 1px 1px #000; }
 .btn.wide { height: 34px; padding: 0 12px; white-space: nowrap; }
 
 /* track list */
