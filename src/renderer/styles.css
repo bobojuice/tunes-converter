@@ -170,13 +170,12 @@ h1 { margin: 0; font: 600 26px/1.1 var(--cond); letter-spacing: 0.14em; text-tra
 .knob-ticks { position: absolute; inset: 0; }
 .knob-ticks b { position: absolute; width: 4px; height: 4px; border-radius: 50%; background: #4a505a; }
 .knob-ticks b.on { background: #fff; box-shadow: 0 0 4px rgba(255, 255, 255, 0.6); }
-/* DJM-style knob: one piece of black plastic. The grip flutes, the top and the body are the same material: the depth comes from shading only */
-.knob .kgfx { position: absolute; inset: 0; width: 72px; height: 72px; overflow: visible; pointer-events: none; filter: drop-shadow(0 3px 2.5px rgba(0, 0, 0, 0.75)) drop-shadow(0 1px 1px rgba(0, 0, 0, 0.8)); }
-.knob:hover:not(:disabled) .kgfx { filter: drop-shadow(0 3px 2.5px rgba(0, 0, 0, 0.75)) drop-shadow(0 1px 1px rgba(0, 0, 0, 0.8)) brightness(1.12); }
-.knob .ptr { position: absolute; left: 34.5px; top: 8px; width: 3px; height: 11px; border-radius: 1.5px; background: #fff; box-shadow: 0 0 3px rgba(255, 255, 255, 0.45), 0 0 1px rgba(0, 0, 0, 0.8); transform-origin: 1.5px 28px; transform: rotate(var(--ang, -45deg)); }
-.knob .kval { position: absolute; left: 10px; top: 38px; width: 52px; text-align: center; font: 500 10px var(--mono); color: var(--ink); }
+/* metal knob: the picture is the whole knob and turns with --ang; the value sits below it */
+.knob .ptr { position: absolute; left: 0; top: 0; width: 72px; height: 72px; transform-origin: 36px 36px; transform: rotate(var(--ang, -45deg)); background: url(img/knob.webp) center / 100% 100% no-repeat; filter: drop-shadow(0 3px 2.5px rgba(0, 0, 0, 0.75)); }
+.knob:hover:not(:disabled) .ptr { filter: drop-shadow(0 3px 2.5px rgba(0, 0, 0, 0.75)) brightness(1.12); }
+.knob .kval { position: absolute; left: 16px; top: 70px; width: 40px; text-align: center; font: 500 12px/12px var(--mono); color: #fff; }
 .knob:disabled { opacity: 0.6; }
-.klo, .khi { position: absolute; bottom: -9px; font: 10px/1 var(--mono); color: var(--muted); }
+.klo, .khi { position: absolute; bottom: -9px; font: 9px/1 var(--mono); color: var(--muted); }
 .klo { left: -2px; } .khi { right: -2px; }
 .meter-box { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
 .meter-label { display: flex; justify-content: space-between; gap: 8px; font: 10.5px var(--mono); color: var(--muted); }
