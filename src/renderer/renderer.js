@@ -1448,13 +1448,6 @@
     $('playPause').addEventListener('click', () => togglePause());
     setVolume(volume, false);
     $('vol').addEventListener('input', () => setVolume(Number($('vol').value), true));
-    // CDJ jog finger pockets: 24 ovals around the vinyl ring (static)
-    const pockets = $('cdjPockets');
-    for (let i = 0; i < 24; i++) {
-      const p = document.createElement('i');
-      p.style.transform = `rotate(${i * 15}deg)`;
-      pockets.appendChild(p);
-    }
     // tempo fader: drag, arrow keys (Shift / PageUp / PageDown = 1 %), Home resets, double-click or the readout resets
     const fader = $('tempo');
     const fdOn = () => playState === 'playing';

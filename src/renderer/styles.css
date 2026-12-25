@@ -200,11 +200,17 @@ h1 { margin: 0; font: 600 26px/1.1 var(--cond); letter-spacing: 0.14em; text-tra
 .opt[aria-pressed="true"] .led { background: var(--orange); box-shadow: 0 0 6px rgba(255, 138, 31, 0.6); }
 .opt:disabled { opacity: 0.6; }
 
-/* platter */
+/* platter: img/platter.webp is the whole jog wheel (centre disc r 62 of 112, grooves to r 90, silver ring r 91, finger nubs r 93..105, chrome rim) */
 .platter-col { display: flex; flex-direction: column; align-items: center; gap: 8px; }
 .jog { display: flex; align-items: stretch; gap: 8px; }
-.platter { position: relative; flex: none; width: 224px; height: 224px; border-radius: 50%; --p: 0; background: conic-gradient(var(--blue) 0 calc(var(--p) * 1%), #1b1e24 calc(var(--p) * 1%) 100%); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), inset 0 -2px 3px rgba(0, 0, 0, 0.5), 0 0 0 1px #2a2e35, 0 3px 6px rgba(0, 0, 0, 0.6); }
-.ring-mask { position: absolute; inset: 7px; border-radius: 50%; background: var(--bg); box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.7), 0 1px 0 1px rgba(255, 255, 255, 0.07), inset 0 2px 5px rgba(0, 0, 0, 0.7); }
+.platter { position: relative; flex: none; width: 224px; height: 224px; border-radius: 50%; --p: 0; background: url(img/platter.webp) center / 100% 100% no-repeat; box-shadow: 0 3px 7px rgba(0, 0, 0, 0.65); }
+/* conversion progress runs along the silver ring; only the done part is painted */
+.ring-mask {
+  position: absolute; inset: 18px; border-radius: 50%; pointer-events: none;
+  background: conic-gradient(var(--blue) 0 calc(var(--p) * 1%), transparent calc(var(--p) * 1%) 100%);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 4.5px), #000 calc(100% - 4px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 4.5px), #000 calc(100% - 4px));
+}
 /* the disc turns (33 1/3 rpm = 1.8 s per turn); the progress ring and its marker stay put */
 .spin { position: absolute; inset: 0; border-radius: 50%; }
 .platter.record .spin { animation: platter-spin var(--rev, 1.8s) linear infinite; }
@@ -226,11 +232,15 @@ h1 { margin: 0; font: 600 26px/1.1 var(--cond); letter-spacing: 0.14em; text-tra
 .platter.spinning .hub-big { font-size: 40px; }
 .platter.spinning.has-art .hub { left: 78px; top: 78px; width: 68px; height: 68px; background: rgba(14, 16, 20, 0.88); box-shadow: 0 0 0 3px rgba(5, 5, 6, 0.55); }
 .platter.spinning.has-art .hub-big { font-size: 20px; letter-spacing: 0; }
-.deck-face { position: absolute; inset: 18px; border-radius: 50%; background: #17191d; border: 1px solid var(--edge); }
+.deck-face { position: absolute; inset: 18px; border-radius: 50%; background: #17191d; border: 1px solid var(--edge); display: none; }
+.platter.record .deck-face { display: block; }
 .marker { position: absolute; inset: 0; transform: rotate(calc(var(--p) * 3.6deg)); pointer-events: none; }
-.marker span { position: absolute; left: 106px; top: 1px; width: 12px; height: 12px; border-radius: 50%; background: var(--orange); box-shadow: 0 0 10px var(--orange); }
+.marker span { position: absolute; left: 110px; top: 28px; width: 4px; height: 14px; border-radius: 2px; background: var(--orange); box-shadow: 0 0 7px rgba(255, 138, 31, 0.75); }
+/* the spinning record covers the silver ring: its progress and marker sit on the rim */
+.platter.record .ring-mask { inset: 0; -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 7px), #000 calc(100% - 7px)); mask: radial-gradient(farthest-side, transparent calc(100% - 7px), #000 calc(100% - 7px)); }
+.platter.record .marker span { left: 108px; top: 0; width: 8px; height: 8px; border-radius: 50%; }
 .platter.idle .marker { opacity: 0.45; }
-.hub { position: absolute; left: 40px; top: 40px; width: 144px; height: 144px; border-radius: 50%; border: 1px solid #3a3f47; background: #1e2127; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; }
+.hub { position: absolute; left: 50px; top: 50px; width: 124px; height: 124px; border-radius: 50%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; }
 .hub-l { font: 600 12px var(--cond); letter-spacing: 0.24em; color: var(--muted); }
 .hub-big { font: 600 46px/1.05 var(--cond); letter-spacing: 0.04em; }
 .hub-c { font: 11px var(--mono); color: var(--lcd-ink); }
@@ -354,46 +364,20 @@ h1 { margin: 0; font: 600 26px/1.1 var(--cond); letter-spacing: 0.14em; text-tra
 .overflow .app { height: auto; min-height: 100vh; overflow: visible; }
 .overflow .main-view > .log { flex: none; height: 160px; }
 
-/* CDJ-3000 look while a track plays (the PlatterSpin setting switches to the spinning record): still art, a turning LED rim,
-   a playhead sweeping the ring (--ph, set every frame), the played part dimmer behind it, a cue pill at the top */
-.cdj-rim, .cdj-head, .cdj-cue, .cdj-vinyl, .cdj-pockets { display: none; }
-.platter.cdj { background: conic-gradient(rgba(255, 140, 40, 0.38) 0 var(--ph, 0deg), #1b1e24 var(--ph, 0deg) 360deg); }
+/* CDJ-3000 look while a track plays (the PlatterSpin setting switches to the spinning record): still art, a playhead sweeping
+   the rim (--ph, set every frame), the played part glowing behind it, a cue pill at the top */
+.cdj-head, .cdj-cue, .cdj-pockets { display: none; }
+.platter.cdj .ring-mask {
+  inset: 0; background: conic-gradient(rgba(255, 140, 40, 0.5) 0 var(--ph, 0deg), transparent var(--ph, 0deg) 360deg);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 7px), #000 calc(100% - 7px)); mask: radial-gradient(farthest-side, transparent calc(100% - 7px), #000 calc(100% - 7px));
+}
 .platter.cdj .marker { display: none; }
-/* jog geometry: cover art (124 px) on a big black vinyl that reaches out to a narrow dark-grey finger-pocket band (r 90.25..105 of the
-   105 px vinyl radius = 86%..100%), a thin silver sliver ring at the vinyl/band boundary, 24 nubs 13x8 px centred in the band (renderer.js turns them) */
-.platter.cdj .cdj-vinyl {
-  display: block; position: absolute; inset: 7px; border-radius: 50%; pointer-events: none;
-  background:
-    conic-gradient(from 35deg, rgba(255, 255, 255, 0) 0 8%, rgba(255, 255, 255, 0.05) 14%, rgba(255, 255, 255, 0) 22% 55%, rgba(255, 255, 255, 0.04) 62%, rgba(255, 255, 255, 0) 70% 100%),
-    /* blacker vinyl inside, dark grey nub band outside (from 86%) */
-    radial-gradient(circle closest-side, #08090b 0 85%, #030304 86%, #1d2025 86.4% 95%, #15171b 97.5%, #20232a 100%);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07), inset 0 3px 6px rgba(0, 0, 0, 0.6);
-}
-/* the fine vinyl texture covers the whole black vinyl up to the band */
-.platter.cdj .cdj-vinyl::after {
-  content: ''; position: absolute; inset: 0; border-radius: 50%;
-  background: repeating-radial-gradient(circle closest-side, rgba(255, 255, 255, 0) 0 1px, rgba(255, 255, 255, 0.04) 1px 2px);
-  -webkit-mask-image: radial-gradient(circle closest-side, #000 0 84.5%, transparent 85.2%);
-  mask-image: radial-gradient(circle closest-side, #000 0 84.5%, transparent 85.2%);
-}
-/* thin silver sliver ring exactly on the vinyl/band boundary (r 88.75..90.25 of 105 -> inset 14.75 px) */
-.platter.cdj .cdj-vinyl::before {
-  content: ''; position: absolute; inset: 14.75px; border-radius: 50%; z-index: 1;
-  background: conic-gradient(from 30deg, #7e858e, #e9edf2 18%, #9aa1aa 40%, #dfe4ea 62%, #7a818a 82%, #7e858e);
-  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 1.5px), #000 calc(100% - 1.5px));
-  mask: radial-gradient(farthest-side, transparent calc(100% - 1.5px), #000 calc(100% - 1.5px));
-}
-.platter.cdj .deck-face, .platter.cdj .art { inset: 50px; border: 0; box-shadow: 0 0 6px 2px rgba(0, 0, 0, 0.5); }
-.platter.cdj .cdj-pockets { display: block; position: absolute; inset: 0; pointer-events: none; transform: rotate(var(--pa, 0deg)); }
-.platter.cdj .cdj-pockets i {
-  position: absolute; left: 50%; top: 11px; width: 13px; height: 8px; margin-left: -6.5px; border-radius: 50%; transform-origin: 6.5px 101px;
-  background: radial-gradient(ellipse at 50% 60%, #181b20 0, #1a1d22 60%, #1d2025 100%);
-  box-shadow: inset 1px 2px 2px rgba(0, 0, 0, 0.5), inset -1px -1px 1px rgba(255, 255, 255, 0.06), 0 1px 0 0 rgba(255, 255, 255, 0.07);
-}
-/* clean chrome/dark bevel at the vinyl edge (static); a thin radial reference line on the black ring turns with the pockets */
-.platter.cdj .cdj-rim {
-  display: block; position: absolute; inset: 7px; border-radius: 50%; pointer-events: none;
-  box-shadow: inset 0 0 0 1px rgba(214, 220, 229, 0.6), inset 0 0 0 2.5px #08090b, inset 0 3px 3px 2px rgba(255, 255, 255, 0.07);
+.platter.cdj .art { inset: 50px; border: 0; box-shadow: 0 0 6px 2px rgba(0, 0, 0, 0.5); }
+/* only the finger-nub band of the same picture: it turns with the pointer while the platter is held */
+.platter.cdj .cdj-pockets {
+  display: block; position: absolute; inset: 0; border-radius: 50%; pointer-events: none; transform: rotate(var(--pa, 0deg));
+  background: url(img/platter.webp) center / 100% 100% no-repeat;
+  -webkit-mask: radial-gradient(circle 112px, transparent 93.5px, #000 94px 104.5px, transparent 105px); mask: radial-gradient(circle 112px, transparent 93.5px, #000 94px 104.5px, transparent 105px);
 }
 /* a short bright line orbits on the vinyl just outside the art (radius 68, one turn per --rev, paused with the audio) */
 .cdj-orbit { display: none; }
@@ -421,7 +405,6 @@ h1 { margin: 0; font: 600 26px/1.1 var(--cond); letter-spacing: 0.14em; text-tra
 }
 .platter.cdj .cdj-cue[hidden] { display: none; }
 .platter.cdj.has-art .hub { left: 84px; top: 142px; width: 56px; height: 20px; border-radius: 10px; background: rgba(14, 16, 20, 0.88); box-shadow: 0 0 0 2px rgba(5, 5, 6, 0.55); }
-.platter.cdj:not(.has-art) .hub { left: 50px; top: 50px; width: 124px; height: 124px; }
 .platter.cdj.has-art .hub-big { font-size: 14px; letter-spacing: 0; line-height: 1; }
 /* CDJ-style tempo fader to the right of the platter */
 .fader { flex: none; width: 28px; height: 224px; display: flex; flex-direction: column; align-items: center; gap: 4px; transition: opacity 0.3s, visibility 0.3s; }
