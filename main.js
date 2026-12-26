@@ -224,7 +224,12 @@ function registerIpc() {
     const src = playback.resolvePlayable(name, s.Out);
     if (!src) return { ok: false, error: 'That file is not in the output folder any more.' };
     const r = await getPlayer().prepare(t.ffmpeg, src, ticket);
-    return r.ok ? { ok: true, url: `tcplay://track/${r.token}`, artUrl: r.hasArt ? `tcplay://art/${r.token}` : '', peaks: r.peaks, rms: r.rms, low: r.low, perSec: r.perSec, duration: r.duration } : { ok: false, cancelled: r.cancelled, error: r.error };
+    if (r.ok) { // the colours follow later; playback does not wait for them
+      getPlayer().colours(r.token).then((rgb) => {
+        if (rgb && !event.sender.isDestroyed()) event.sender.send('play:colours', { token: r.token, rgb });
+      }).catch(() => {});
+    }
+    return r.ok ? { ok: true, token: r.token, url: `tcplay://track/${r.token}`, artUrl: r.hasArt ? `tcplay://art/${r.token}` : '', peaks: r.peaks, rms: r.rms, low: r.low, perSec: r.perSec, duration: r.duration } : { ok: false, cancelled: r.cancelled, error: r.error };
   });
 
   ipcMain.handle('play:stop', (event) => {

@@ -505,6 +505,8 @@
   let lastMiniCol = -1;
   let miniCache = null;
   let bigCols = null;
+  let playToken = ''; // token of the track being played; late colours for any other are ignored
+  let colours = null; // { token, rgb } as last delivered
   let meterLvl = -60;
   let meterLit = -1;
   let meterTxt = '';
@@ -855,6 +857,8 @@
     peaks.fill(0);
     lastTime = '';
     wf = null;
+    playToken = '';
+    colours = null;
     trackLen = 0;
     miniCache = null;
     lastMiniCol = -1;
@@ -904,6 +908,8 @@
     }
     if (req !== playReq) return;
     wf = buildWf(r);
+    playToken = r.token;
+    applyColours();
     trackLen = r.duration > 0 ? r.duration : 0;
     miniCache = null;
     lastMiniCol = -1;
@@ -973,12 +979,74 @@
     o.b[i] = bo;
     o.c[i] = Math.min(bo, Math.min(1, l * w.kl) ** 1.9 * 0.62);
   }
-  const mkCols = (n) => ({ p: new Float32Array(n), b: new Float32Array(n), c: new Float32Array(n), h: new Uint8Array(n) });
+  const mkCols = (n) => ({ p: new Float32Array(n), b: new Float32Array(n), c: new Float32Array(n), h: new Uint8Array(n), k: new Uint16Array(n) });
   const LAYER = {
     // [peak envelope, body, core] for the played / upcoming part
     played: ['rgba(46, 167, 255, 0.34)', '#2EA7FF', '#D8EEFF'],
     next: ['rgba(46, 167, 255, 0.14)', '#1C6FA8', '#6E9CC0'],
   };
+
+  // ---- RGB colours (150 columns per second, 3 bits per channel), delivered after playback has started ----
+  const COLOUR_PER = 150;
+  const RGB_GAIN = 1.35; // big canvas: the body scaled up so loud parts fill the lane
+  const PLAYED_UPCOMING = 0.55; // brightness of the part still to come
+  const TIP_SHADE = 0.5; // brightness at the bar tips, 1 on the centre line
+  const SILENT = [15, 47, 72];
+  function applyColours() {
+    if (!wf || !colours || colours.token !== playToken) return;
+    const rgb = asU8(colours.rgb);
+    if (!rgb || rgb.length < 3) return;
+    wf.rgb = rgb;
+    miniCache = null;
+    drawAll();
+  }
+  // Colour key (15 bits, 5 per channel) of the colour columns [c0, c1): interpolated between neighbours when a column is
+  // wider than a pixel, the mean of the span otherwise. 0 = silent; a silent neighbour does not darken the other one.
+  function colourKey(rgb, c0, c1) {
+    const n = rgb.length / 3;
+    let r = 0; let g = 0; let b = 0;
+    if (c1 - c0 < 1) {
+      const u = Math.max(0, (c0 + c1) / 2) - 0.5;
+      const i0 = Math.floor(u);
+      const i = Math.min(n - 1, Math.max(0, i0));
+      const j = Math.min(n - 1, Math.max(0, i0 + 1));
+      const quiet = (k) => !(rgb[k * 3] || rgb[k * 3 + 1] || rgb[k * 3 + 2]);
+      const wi = quiet(i) ? 0 : quiet(j) ? 1 : 1 - (u - i0);
+      r = wi * rgb[i * 3] + (1 - wi) * rgb[j * 3];
+      g = wi * rgb[i * 3 + 1] + (1 - wi) * rgb[j * 3 + 1];
+      b = wi * rgb[i * 3 + 2] + (1 - wi) * rgb[j * 3 + 2];
+    } else {
+      const a = Math.min(n - 1, Math.max(0, Math.floor(c0)));
+      const z = Math.min(n, Math.max(a + 1, Math.ceil(c1)));
+      for (let k = a; k < z; k++) { r += rgb[k * 3]; g += rgb[k * 3 + 1]; b += rgb[k * 3 + 2]; }
+      r = Math.round(r / (z - a)); g = Math.round(g / (z - a)); b = Math.round(b / (z - a));
+    }
+    const five = (v) => Math.min(31, Math.round(v * 31 / 7));
+    return (five(r) << 10) | (five(g) << 5) | five(b);
+  }
+  // Vertically shaded fill for a colour key, brightest on `base` and fading `half` pixels away; cached per canvas size.
+  const fills = { tab: new Map() };
+  function colourFill(ctx, key, dim, base, half) {
+    const sig = `${base}|${half}`;
+    let tab = fills.tab.get(sig);
+    if (!tab) {
+      if (fills.tab.size > 3) fills.tab.clear(); // old canvas sizes
+      tab = [new Map(), new Map()];
+      fills.tab.set(sig, tab);
+    }
+    const map = tab[dim ? 1 : 0];
+    let g = map.get(key);
+    if (!g) {
+      const c = key ? [(key >> 10) & 31, (key >> 5) & 31, key & 31].map((v) => v * 255 / 31) : SILENT;
+      const css = (f) => `rgb(${c.map((v) => Math.round(v * f * (dim ? PLAYED_UPCOMING : 1))).join(',')})`;
+      g = ctx.createLinearGradient(0, base - half, 0, base + half);
+      g.addColorStop(0, css(TIP_SHADE));
+      g.addColorStop(0.5, css(1));
+      g.addColorStop(1, css(TIP_SHADE));
+      map.set(key, g);
+    }
+    return g;
+  }
 
   // Big canvas while playing: faint live EQ bars behind a scrolling zoomed waveform with a fixed orange centre line.
   function drawPlay() {
@@ -1022,6 +1090,7 @@
       const cols = bigCols;
       const have = cols.h;
       have.fill(0);
+      const rgb = wf.rgb;
       for (let x = 0; x < W; x++) {
         const t0 = t + ((x - w / 2) / w) * WIN;
         if (t0 < 0) continue;
@@ -1032,9 +1101,18 @@
         for (let k = i0; k <= i1; k++) { if (wf.a[k] > pm) pm = wf.a[k]; rs += wf.r[k]; ls += wf.l[k]; }
         const cnt = i1 - i0 + 1;
         layerH(wf, cols, x, pm, rs / cnt, ls / cnt);
+        if (rgb) cols.k[x] = colourKey(rgb, t0 * COLOUR_PER, (t0 + WIN / w) * COLOUR_PER);
         have[x] = 1;
       }
-      for (let pass = 0; pass < 2; pass++) { // played part bright, upcoming dimmer
+      if (rgb) { // one body per column in its colour: played part bright, upcoming dimmer
+        for (let x = 0; x < W; x++) {
+          if (!have[x]) continue;
+          const amp = Math.max(1, Math.min(1, cols.b[x] * RGB_GAIN) * half);
+          ctx.fillStyle = colourFill(ctx, cols.k[x], x >= cx, cy, half);
+          ctx.fillRect(x, cy - amp, 1, amp * 2);
+        }
+      }
+      for (let pass = 0; !rgb && pass < 2; pass++) { // played part bright, upcoming dimmer
         const set = pass === 0 ? LAYER.played : LAYER.next;
         const x0 = pass === 0 ? 0 : cx;
         const x1 = pass === 0 ? cx : W;
@@ -1087,6 +1165,7 @@
         for (let k = i0; k <= i1; k++) { if (wf.a[k] > pm) pm = wf.a[k]; rs += wf.r[k]; ls += wf.l[k]; }
         const cnt = i1 - i0 + 1;
         layerH(wf, cols, x, pm, rs / cnt, ls / cnt);
+        if (wf.rgb) cols.k[x] = colourKey(wf.rgb, (x / W) * (wf.rgb.length / 3), ((x + 1) / W) * (wf.rgb.length / 3));
       }
       miniCache = { w, src: wf, cols };
     }
@@ -1095,6 +1174,14 @@
     const full = h - top;
     const c = miniCache.cols;
     const W = c.p.length;
+    if (wf.rgb) {
+      for (let x = 0; x < W; x++) {
+        const amp = Math.max(1, c.b[x] * full);
+        ctx.fillStyle = colourFill(ctx, c.k[x], x >= Math.ceil(px), h, full);
+        ctx.fillRect(x, h - amp, 1, amp);
+      }
+      return;
+    }
     for (let pass = 0; pass < 2; pass++) {
       const set = pass === 0 ? LAYER.played : LAYER.next;
       const x0 = pass === 0 ? 0 : Math.ceil(px);
@@ -1267,6 +1354,7 @@
 
     offerFfmpeg(state.ffmpeg);
     window.tc.onBatchEvent(onBatchEvent);
+    window.tc.onPlayColours((ev) => { colours = ev; applyColours(); });
     window.tc.onWatchStatus((st) => { state.watch = st; render(); });
     window.tc.onDownloadProgress(({ done, total }) => {
       const mb = (n) => (n / 1048576).toFixed(0);

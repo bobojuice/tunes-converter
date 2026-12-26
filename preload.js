@@ -29,6 +29,11 @@ contextBridge.exposeInMainWorld('tc', {
   playStop: () => ipcRenderer.invoke('play:stop'),
   openFolder: (folder) => ipcRenderer.invoke('shell:openFolder', folder),
   openExternal: (url) => ipcRenderer.invoke('shell:openExternal', url),
+  onPlayColours: (cb) => {
+    const h = (_e, c) => cb(c);
+    ipcRenderer.on('play:colours', h);
+    return () => ipcRenderer.removeListener('play:colours', h);
+  },
   onBatchEvent: (cb) => {
     const h = (_e, ev) => cb(ev);
     ipcRenderer.on('batch:event', h);

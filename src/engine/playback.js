@@ -5,11 +5,13 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
+const { Worker } = require('worker_threads');
 const { run } = require('./proc');
 
 const AUDIO_EXTS = ['.mp3', '.m4a', '.flac', '.wav', '.aiff', '.aif', '.opus'];
 const MAX_WAV_BYTES = 1.5 * 1024 * 1024 * 1024;
 const TEMP_PREFIX = 'tunes-converter-play-';
+const MAX_COLOUR_SECONDS = 30 * 60; // longer tracks keep the plain waveform
 // Only Windows is folded: realpath already returns the on-disk case, and on a case-sensitive Mac volume two folders
 // that differ only in case are different folders.
 const FOLD = process.platform === 'win32';
@@ -50,11 +52,12 @@ function createPlayer({ tempBase = os.tmpdir() } = {}) {
   let tempRoot = null;
   let gen = 0;
   let ctrl = null;
-  let current = null; // { token, file }
+  let current = null; // { token, file, art, duration, worker }
   let n = 0;
 
   const rm = (f) => { try { fs.rmSync(f, { force: true }); } catch { /* best effort */ } };
   const clearCurrent = () => {
+    if (current && current.worker) current.worker.terminate();
     if (current) { rm(current.file); if (current.art) rm(current.art); }
     current = null;
   };
@@ -129,7 +132,7 @@ function createPlayer({ tempBase = os.tmpdir() } = {}) {
     if (mine !== gen) { cleanup(); return { ok: false, cancelled: true }; }
     ctrl = null;
     const token = crypto.randomBytes(12).toString('hex');
-    current = { token, file: out, art: hasArt ? artFile : null };
+    current = { token, file: out, art: hasArt ? artFile : null, duration: wf.duration, worker: null };
     return { ok: true, token, peaks: wf.peaks, rms: wf.rms, low: wf.low, perSec: wf.perSec, duration: wf.duration, hasArt };
   }
 
@@ -145,6 +148,24 @@ function createPlayer({ tempBase = os.tmpdir() } = {}) {
     return current.art;
   }
 
+  // The RGB colours of the current track, worked out in a worker thread after playback was handed out. Resolves null on
+  // any failure, for very long tracks, or when the track changed or stopped meanwhile.
+  function colours(token) {
+    const cur = current;
+    if (!resolveToken(token) || !(cur.duration <= MAX_COLOUR_SECONDS)) return Promise.resolve(null);
+    return new Promise((resolve) => {
+      const done = (rgb) => resolve(current === cur && rgb ? rgb : null);
+      try {
+        cur.worker = new Worker(path.join(__dirname, 'waveColourWorker.js'), { workerData: { file: cur.file } });
+        cur.worker.once('message', done);
+        cur.worker.once('error', () => done(null));
+        cur.worker.once('exit', () => done(null));
+      } catch {
+        done(null);
+      }
+    });
+  }
+
   function stop() {
     cancelRunning();
     clearCurrent();
@@ -158,7 +179,7 @@ function createPlayer({ tempBase = os.tmpdir() } = {}) {
     }
   }
 
-  return { reserve, prepare, resolveToken, resolveArt, stop, dispose, get tempRoot() { return tempRoot; } };
+  return { reserve, prepare, colours, resolveToken, resolveArt, stop, dispose, get tempRoot() { return tempRoot; } };
 }
 
 // The folder name carries the process id of the copy that made it; a running copy (even a suspended one) keeps it.
@@ -195,6 +216,39 @@ function serveDecision(url, resolveToken, resolveArt) {
 
 const MAX_PEAKS = 100 * 60 * 60;
 
+// { channels, rate, dataStart, frames } of an open 16-bit PCM WAV, or null. Reads the header only.
+function readWavInfo(fd) {
+  // Walk the RIFF chunks for fmt and data.
+  const fileSize = fs.fstatSync(fd).size;
+  const head = Buffer.alloc(12);
+  if (fs.readSync(fd, head, 0, 12, 0) < 12) return null;
+  if (head.toString('latin1', 0, 4) !== 'RIFF' || head.toString('latin1', 8, 12) !== 'WAVE') return null;
+  let pos = 12;
+  let channels = 0; let bits = 0; let rate = 0; let fmtTag = 0;
+  let dataStart = -1; let dataLen = 0;
+  const ch = Buffer.alloc(8);
+  while (pos + 8 <= fileSize) {
+    if (fs.readSync(fd, ch, 0, 8, pos) < 8) break;
+    const id = ch.toString('latin1', 0, 4);
+    const len = ch.readUInt32LE(4);
+    if (id === 'fmt ') {
+      const f = Buffer.alloc(16);
+      if (fs.readSync(fd, f, 0, 16, pos + 8) < 16) return null;
+      fmtTag = f.readUInt16LE(0); channels = f.readUInt16LE(2); rate = f.readUInt32LE(4); bits = f.readUInt16LE(14);
+    } else if (id === 'data') {
+      dataStart = pos + 8;
+      dataLen = len;
+      break;
+    }
+    pos += 8 + len + (len & 1);
+  }
+  if (dataStart < 0 || !channels || !rate || bits !== 16 || (fmtTag !== 1 && fmtTag !== 0xFFFE)) return null;
+  const avail = fileSize - dataStart;
+  if (dataLen === 0 || dataLen === 0xFFFFFFFF || dataLen > avail) dataLen = avail;
+  const frames = Math.floor(dataLen / (channels * 2));
+  return frames > 0 ? { channels, rate, dataStart, frames } : null;
+}
+
 // Per-bin max |sample| (0..255) of a 16-bit PCM WAV, read as a stream. Never throws.
 async function waveformPeaks(wavFile, perSec = 100) {
   const empty = () => ({ peaks: new Uint8Array(0), rms: new Uint8Array(0), low: new Uint8Array(0), perSec, duration: 0 });
@@ -202,36 +256,10 @@ async function waveformPeaks(wavFile, perSec = 100) {
   try {
     if (!(perSec > 0)) return empty();
     fh = await fs.promises.open(wavFile, 'r');
-    const fileSize = (await fh.stat()).size;
-    // Walk the RIFF chunks for fmt and data.
-    const head = Buffer.alloc(12);
-    if ((await fh.read(head, 0, 12, 0)).bytesRead < 12) return empty();
-    if (head.toString('latin1', 0, 4) !== 'RIFF' || head.toString('latin1', 8, 12) !== 'WAVE') return empty();
-    let pos = 12;
-    let channels = 0; let bits = 0; let rate = 0; let fmtTag = 0;
-    let dataStart = -1; let dataLen = 0;
-    const ch = Buffer.alloc(8);
-    while (pos + 8 <= fileSize) {
-      if ((await fh.read(ch, 0, 8, pos)).bytesRead < 8) break;
-      const id = ch.toString('latin1', 0, 4);
-      const len = ch.readUInt32LE(4);
-      if (id === 'fmt ') {
-        const f = Buffer.alloc(16);
-        if ((await fh.read(f, 0, 16, pos + 8)).bytesRead < 16) return empty();
-        fmtTag = f.readUInt16LE(0); channels = f.readUInt16LE(2); rate = f.readUInt32LE(4); bits = f.readUInt16LE(14);
-      } else if (id === 'data') {
-        dataStart = pos + 8;
-        dataLen = len;
-        break;
-      }
-      pos += 8 + len + (len & 1);
-    }
-    if (dataStart < 0 || !channels || !rate || bits !== 16 || (fmtTag !== 1 && fmtTag !== 0xFFFE)) return empty();
-    const avail = fileSize - dataStart;
-    if (dataLen === 0 || dataLen === 0xFFFFFFFF || dataLen > avail) dataLen = avail;
+    const info = readWavInfo(fh.fd);
+    if (!info) return empty();
+    const { channels, rate, dataStart, frames: totalFrames } = info;
     const frameBytes = channels * 2;
-    const totalFrames = Math.floor(dataLen / frameBytes);
-    if (totalFrames <= 0) return empty();
     // Exact (fractional) bin length, widened for very long tracks so the bins always cover the whole duration;
     // `effPerSec` is the true bin rate the window must use for timing.
     const binFrames = Math.max(1, rate / perSec, totalFrames / MAX_PEAKS);
@@ -309,4 +337,4 @@ function rangeFor(size, header) {
   return { status: 206, start, end };
 }
 
-module.exports = { rangeFor, AUDIO_EXTS, insideRoot, resolvePlayable, createPlayer, sweepStale, serveDecision, waveformPeaks, MAX_WAV_BYTES };
+module.exports = { rangeFor, AUDIO_EXTS, insideRoot, resolvePlayable, createPlayer, sweepStale, serveDecision, waveformPeaks, readWavInfo, MAX_WAV_BYTES, MAX_COLOUR_SECONDS };
