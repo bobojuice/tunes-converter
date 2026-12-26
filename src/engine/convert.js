@@ -60,9 +60,12 @@ function keepDates(src, dest) {
 // Converts one file. Returns { status: 'OK'|'WARN'|'LOW'|'FAKE'|'SKIP'|'FAIL'|'STOP', name, note }.
 // `folderFor(fields)` (optional) picks the output folder from the tags once they are read: it returns
 // { outDir, allocator } and replaces the `outDir` / `allocator` given here.
-async function convertOne({ file, outDir, tools, settings, allocator, signal, onStatus, seen, folderFor }) {
+// `verify()` (optional) says whether the source is still the file that was picked up: it is asked before converting and
+// again before the output is put in place. When it says no, nothing is written and the result has `changed: true`.
+async function convertChecked({ file, outDir, tools, settings, allocator, signal, onStatus, seen, folderFor, verify }) {
   const baseName = path.basename(file);
   if (signal.aborted) return { status: 'STOP' };
+  if (verify && !verify()) return changed(file);
 
   const info = await probe(tools.ffprobe, file, signal);
   if (info && info.cancelled) return { status: 'STOP' };
@@ -215,6 +218,7 @@ async function convertOne({ file, outDir, tools, settings, allocator, signal, on
       const lines = r.stderr.trim().split(/\r?\n/);
       return { status: 'FAIL', name: baseName, note: lines[lines.length - 1] || 'conversion failed' };
     }
+    if (verify && !verify()) return changed(file);
     if (!placeNoOverwrite(part, dest)) return { status: 'SKIP', name: outName, note: 'already exists' };
     if (settings.KeepDates !== false) keepDates(file, dest);
     let note = dupNote + (copy ? 'copied (no re-encode)' : fmt.lossy ? `${kbps}k` : fmt.depth ? `${depth}-bit` : 'lossless');
@@ -240,6 +244,17 @@ async function convertOne({ file, outDir, tools, settings, allocator, signal, on
     try { fs.rmSync(metaFile, { force: true }); } catch { /* leave it */ }
     artCleanup();
   }
+}
+
+const changed = (file) => ({ status: 'SKIP', name: path.basename(file), note: 'changed or incomplete, not converted; if the watch folder does not pick it up again, press START', changed: true });
+
+// convertChecked, and any result without an output (failed, skipped, low quality) is put down to the change when the
+// source did change meanwhile.
+async function convertOne(options) {
+  const res = await convertChecked(options);
+  const { verify, file } = options;
+  if (verify && !res.changed && ['FAIL', 'FAKE', 'LOW', 'SKIP'].includes(res.status) && !verify()) return changed(file);
+  return res;
 }
 
 module.exports = { convertOne, probe, placeNoOverwrite };

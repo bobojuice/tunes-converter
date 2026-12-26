@@ -108,10 +108,10 @@ function assertInsideCanon(root, dir) {
 
 // Converts one file into one lane. Returns { res, rel } where rel is the sub-folder below the lane's folder.
 // With a folder template the sub-folder comes from the file's tags and replaces the mirrored layout.
-async function convertInLane(lane, entry, { tools, signal, onStatus }) {
+async function convertInLane(lane, entry, { tools, signal, onStatus, verify }) {
   const template = lane.settings.FolderTemplate;
   let rel = template ? '' : entry.rel;
-  const common = { file: entry.full, tools, settings: lane.settings, signal, seen: lane.seen, onStatus };
+  const common = { file: entry.full, tools, settings: lane.settings, signal, seen: lane.seen, onStatus, verify: verify && (() => verify(entry.full)) };
   try {
     if (template) {
       const res = await convertOne({
@@ -137,7 +137,8 @@ async function convertInLane(lane, entry, { tools, signal, onStatus }) {
 // `onWritten({ source, file })` (optional) is called for every file actually written, with its absolute output path.
 // `inputs` (optional) is a list of individual files, used instead of scanning `inDir`. An entry is a path string
 // (written flat into the output folder) or { full, rel } where rel is the sub-folder to mirror below the output folder.
-async function runBatch({ inDir, outDir, settings, tools, signal, onEvent, inputs, onWritten }) {
+// `verify(fullPath)` (optional) returns false for a file that must not be converted now (see convertOne).
+async function runBatch({ inDir, outDir, settings, tools, signal, onEvent, inputs, onWritten, verify }) {
   const message = (text, level = 'info') => onEvent({ type: 'message', text, level });
   if (!tools) { message('ERROR: ffmpeg not found. Put ffmpeg and ffprobe in the bin folder or pick them in the app (see the instructions).', 'error'); return { ok: false }; }
   const useInputs = Array.isArray(inputs); // an empty list is a selection with nothing in it, never "scan the folder"
@@ -195,7 +196,7 @@ async function runBatch({ inDir, outDir, settings, tools, signal, onEvent, input
     const label = path.join(files[i].rel, path.basename(files[i].full));
     onEvent({ type: 'progress', index: i, total: files.length, file: label, text: `Converting ${i + 1} of ${files.length} - ${label}` });
     const onStatus = (text) => onEvent({ type: 'progress', index: i, total: files.length, file: label, text });
-    const { res, rel } = await convertInLane(primary, files[i], { tools, signal, onStatus });
+    const { res, rel } = await convertInLane(primary, files[i], { tools, signal, onStatus, verify });
     if (res.status === 'STOP') { stopped = true; break; }
     written(files[i].full, res);
     counts[res.status] += 1;
@@ -207,8 +208,8 @@ async function runBatch({ inDir, outDir, settings, tools, signal, onEvent, input
     const play = res.twinFile && isInside(primary.root, res.twinFile) ? path.relative(primary.root, res.twinFile) : '';
     onEvent({ type: 'result', status: res.status, name: rel ? path.join(rel, res.name) : res.name, play, note: res.note, health: Boolean(res.health), player: Boolean(res.player),duplicate: Boolean(res.duplicate), peak: typeof res.peakDb === 'number' ? res.peakDb : null });
     // The second copy follows the primary one; a failed or stopped primary file is not repeated.
-    if (second && ['OK', 'WARN', 'SKIP'].includes(res.status)) {
-      const r2 = await convertInLane(second, files[i], { tools, signal, onStatus: (text) => onStatus(`Second copy - ${text}`) });
+    if (second && !res.changed && ['OK', 'WARN', 'SKIP'].includes(res.status)) {
+      const r2 = await convertInLane(second, files[i], { tools, signal, verify, onStatus: (text) => onStatus(`Second copy - ${text}`) });
       if (r2.res.status === 'STOP') { stopped = true; break; }
       written(files[i].full, r2.res);
       if (r2.res.status === 'OK' || r2.res.status === 'WARN') counts.SECOND += 1; // not added to the main totals

@@ -197,8 +197,8 @@ function colourMono(mono, sr) {
 }
 
 // Mono mix (first two channels) of a 16-bit PCM WAV, or null when unreadable, too long or at an implausible sample
-// rate. Where the two channels cancel each other (out of phase) the left one is used. The file is closed again before
-// the samples are returned.
+// rate. In a block where the two channels cancel each other (out of phase) the left one is used. The file is closed
+// again before the samples are returned.
 function readMono(wavFile) {
   const fd = fs.openSync(wavFile, 'r');
   try {
@@ -209,29 +209,27 @@ function readMono(wavFile) {
     if (frames > MAX_FRAMES || frames / rate > MAX_SECONDS) return null;
     const frameBytes = channels * 2;
     const mono = new Float32Array(frames);
-    const buf = Buffer.alloc(65536 * frameBytes);
-    const second = channels > 1 ? 2 : 0;
-    let mixE = 0;
-    let chE = 0;
-    // Fills `mono` from the left channel and the one `right` bytes after it (0: the left alone); false on a short read.
-    const fill = (right) => {
-      for (let f = 0; f < frames;) {
-        const got = Math.floor(fs.readSync(fd, buf, 0, Math.min(buf.length, (frames - f) * frameBytes), dataStart + f * frameBytes) / frameBytes);
-        if (got <= 0) return false;
-        for (let i = 0; i < got; i++, f++) {
-          const at = i * frameBytes;
-          const l = buf.readInt16LE(at);
-          const r = right ? buf.readInt16LE(at + right) : l;
-          mono[f] = (l + r) / 65536;
-          mixE += (l + r) * (l + r);
-          chE += l * l + r * r;
-        }
+    const buf = Buffer.alloc(4096 * frameBytes); // one block
+    const second = channels > 1 ? 2 : 0; // 0: the left channel again
+    for (let f = 0; f < frames;) {
+      const got = Math.floor(fs.readSync(fd, buf, 0, Math.min(buf.length, (frames - f) * frameBytes), dataStart + f * frameBytes) / frameBytes);
+      if (got <= 0) return null;
+      let mixE = 0;
+      let chE = 0;
+      for (let i = 0; i < got; i++) {
+        const at = i * frameBytes;
+        const l = buf.readInt16LE(at);
+        const r = buf.readInt16LE(at + second);
+        mono[f + i] = (l + r) / 65536;
+        mixE += (l + r) * (l + r);
+        chE += l * l + r * r;
       }
-      return true;
-    };
-    if (!fill(second)) return null;
-    // mix energy (mixE / 4) under 1% of the average channel energy (chE / 2)
-    if (second && chE > 0 && mixE < 0.02 * chE && !fill(0)) return null;
+      // mix energy (mixE / 4) under 1% of the average channel energy (chE / 2)
+      if (second && chE > 0 && mixE < 0.02 * chE) {
+        for (let i = 0; i < got; i++) mono[f + i] = buf.readInt16LE(i * frameBytes) / 32768;
+      }
+      f += got;
+    }
     return { mono, rate };
   } finally {
     fs.closeSync(fd);

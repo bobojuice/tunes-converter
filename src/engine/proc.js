@@ -8,7 +8,8 @@ const MAX_STDERR = 256 * 1024;
 
 // `tailBytes`: keep only about the last that many bytes of stdout and never stop the process for output size
 // (for long runs whose stdout is cumulative, where only the final values matter).
-function run(exe, args, { signal, binary = false, maxBytes = 64 * 1024 * 1024, stdinNull = true, tailBytes = 0 } = {}) {
+// `killSignal`: the first signal sent on abort (default: the polite one), for processes that must not outlive the host.
+function run(exe, args, { signal, binary = false, maxBytes = 64 * 1024 * 1024, stdinNull = true, tailBytes = 0, killSignal } = {}) {
   return new Promise((resolve) => {
     if (signal && signal.aborted) return resolve({ code: null, stdout: binary ? Buffer.alloc(0) : '', stderr: '', aborted: true, truncated: false });
     let child;
@@ -23,11 +24,11 @@ function run(exe, args, { signal, binary = false, maxBytes = 64 * 1024 * 1024, s
     let size = 0;
     let truncated = false;
     let aborted = false;
-    const kill = () => { try { child.kill(); } catch { /* already gone */ } };
+    const kill = (sig) => { try { child.kill(sig); } catch { /* already gone */ } };
     let force = null; // a process that ignores the polite kill is ended for good
     const onAbort = () => {
       aborted = true;
-      kill();
+      kill(killSignal);
       force = setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* already gone */ } }, 2000);
       force.unref();
     };

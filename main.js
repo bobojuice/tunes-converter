@@ -77,13 +77,14 @@ function trusted(event) {
 // A watch run has no START click waiting for a result, so every way it can end (early return, cancel, error) must still
 // send the window a terminal event; withTerminalEvent guarantees that. START runs behave as before.
 // `outputs` (watch runs only) collects the source files that got an output written.
-function executeBatch({ ctrl, s, inputs, resetLog, watch = false, outputs }) {
+// `verify` (watch runs only) tells whether a handed-over file is still as the watch found it.
+function executeBatch({ ctrl, s, inputs, resetLog, watch = false, outputs, verify }) {
   const emit = (ev) => send('batch:event', ev);
   if (!watch) return runExecute({ ctrl, s, inputs, resetLog }, emit);
-  return withTerminalEvent(emit, (onEv) => runExecute({ ctrl, s, inputs, resetLog, outputs }, onEv));
+  return withTerminalEvent(emit, (onEv) => runExecute({ ctrl, s, inputs, resetLog, outputs, verify }, onEv));
 }
 
-async function runExecute({ ctrl, s, inputs, resetLog, outputs }, emit) {
+async function runExecute({ ctrl, s, inputs, resetLog, outputs, verify }, emit) {
   const t = await toolState(s);
   if (ctrl.signal.aborted) return { ok: false, cancelled: true };
   if (resetLog) { try { fs.writeFileSync(paths().log, ''); } catch { /* best effort */ } }
@@ -98,7 +99,7 @@ async function runExecute({ ctrl, s, inputs, resetLog, outputs }, emit) {
     if (watcher) watcher.ignore(file); // our own file in the songs folder is not a new song
     if (outputs) outputs.add(source);
   };
-  const r = await runBatch({ inDir: s.In, outDir: s.Out, settings: s, tools: t.tools, signal: ctrl.signal, inputs, onEvent, onWritten });
+  const r = await runBatch({ inDir: s.In, outDir: s.Out, settings: s, tools: t.tools, signal: ctrl.signal, inputs, onEvent, onWritten, verify });
   if (s.SaveReport && results.length) saveRunReport(s, results, startedAt, r, onEvent);
   return r;
 }
@@ -163,9 +164,11 @@ function syncWatcher() {
       appendLog(text);
       send('batch:event', { type: 'message', text, level: 'info' });
     },
-    onFiles: async (found, again) => {
-      // A converted file that grew is only reported: outputs are never deleted or replaced.
-      const files = found.filter((f) => !(again.has(f) && outputs.has(f)));
+    onFiles: async (found) => {
+      const from = watcher; // the watcher that hands these files over; a settings change may replace it during the run
+      // A converted file that comes back (it grew or changed) is only reported: outputs are never deleted or replaced,
+      // and a second primary output under another name is not wanted.
+      const files = found.filter((f) => !outputs.has(f));
       for (const f of found.filter((f) => !files.includes(f))) {
         const text = `${path.basename(f)} grew after it was converted. If it was still being copied, delete the converted file and press START.`;
         appendLog(text);
@@ -176,7 +179,7 @@ function syncWatcher() {
       if (!ctrl) return; // cannot happen after isBusy(); the files stay handled rather than looping
       try {
         for (const f of files) send('batch:event', { type: 'message', text: `Watching: new file ${path.basename(f)}`, level: 'info' });
-        await executeBatch({ ctrl, s: current(), inputs: files.map((f) => ({ full: f, rel: path.dirname(path.relative(s.In, f)).replace(/^\.$/, '') })), resetLog: false, watch: true, outputs });
+        await executeBatch({ ctrl, s: current(), inputs: files.map((f) => ({ full: f, rel: path.dirname(path.relative(s.In, f)).replace(/^\.$/, '') })), resetLog: false, watch: true, outputs, verify: (f) => from.stillReady(f) });
       } catch (err) {
         send('batch:event', { type: 'message', text: `ERROR: ${err.message}`, level: 'error' });
       } finally {

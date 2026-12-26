@@ -38,8 +38,9 @@ function fingerprint(file, end) {
 // handled once per watch session, unless it later grows a lot with its old bytes unchanged (a stalled copy that went
 // on): then it is handed over again and named in the `again` set of
 // `onFiles(files, again)`. While `isBusy()` is true, ready files wait and are handed over afterwards in one list; one that
-// changed meanwhile has to settle again first. fs.watch is only a hint to look sooner; if it fails (or is not supported for
-// the folder) a scan every `pollMs` finds the files instead.
+// changed meanwhile has to settle again first. The running batch asks `stillReady(file)` about its files: one that
+// changed or cannot be opened any more goes back to waiting. fs.watch is only a hint to look sooner; if it fails (or is
+// not supported for the folder) a scan every `pollMs` finds the files instead.
 function createWatcher({ dir, recurse = false, outDir = '', isBusy = () => false, onFiles, onLog = () => {}, onMissing = () => {}, onWaiting = () => {}, stableMs = 2000, unsureMs = stableMs * 3, giveUpMs = 120000, pollMs = 3000, tickMs = 500 }) {
   // Canonical keys (symlinks, junctions and 8.3 names resolved) so another spelling of the same place compares equal.
   const fold = (p) => (process.platform === 'win32' || process.platform === 'darwin' ? p.toLowerCase() : p);
@@ -56,6 +57,7 @@ function createWatcher({ dir, recurse = false, outDir = '', isBusy = () => false
   const ready = new Map(); // path -> { size, mtimeMs } as it became ready
   const handled = new Map(); // key -> { size, print, sent }: files that became ready in this session
   const repeats = new Set(); // paths waiting to be handed over a second time
+  let dispatched = new Map(); // path -> { size, mtimeMs }: the files of the last handover
   let fsw = null;
   let timer = null;
   let stopped = false;
@@ -77,6 +79,7 @@ function createWatcher({ dir, recurse = false, outDir = '', isBusy = () => false
   for (const f of walk(dir, 0, [])) known.add(key(f));
 
   const dirExists = () => { try { return fs.statSync(dir).isDirectory(); } catch { return false; } };
+  const opens = (f) => { try { fs.closeSync(fs.openSync(f, 'r')); return true; } catch { return false; } };
 
   function closeFsw() { if (fsw) { try { fsw.close(); } catch { /* already closed */ } fsw = null; } }
 
@@ -145,13 +148,11 @@ function createWatcher({ dir, recurse = false, outDir = '', isBusy = () => false
     const now = Date.now();
     for (const [f, p] of pending) {
       let st;
-      try { st = fs.statSync(f); } catch { pending.delete(f); repeats.delete(f); continue; } // vanished (temporary file)
+      try { st = fs.statSync(f); } catch { pending.delete(f); repeats.delete(f); known.delete(key(f)); continue; } // vanished (temporary file)
       if (st.size !== p.size || st.mtimeMs !== p.mtimeMs) { p.size = st.size; p.mtimeMs = st.mtimeMs; p.since = now; p.whole = undefined; continue; }
       const still = now - p.since;
       if (still < stableMs) continue;
-      let opens = true;
-      try { fs.closeSync(fs.openSync(f, 'r')); } catch { opens = false; } // Windows locks a file that is still being copied
-      if (!opens) { // never given up: it goes as soon as it can be read
+      if (!opens(f)) { // Windows locks a file that is still being copied; never given up: it goes as soon as it can be read
         if (still >= giveUpMs && !p.told) { p.told = true; onWaiting(f, 'locked'); }
         continue;
       }
@@ -173,19 +174,24 @@ function createWatcher({ dir, recurse = false, outDir = '', isBusy = () => false
     }
   }
 
-  // A file can wait in `ready` for a whole run: one that changed or vanished meanwhile is not handed over.
+  // True when `f` is still as it was (`was`) and opens. Otherwise it is taken back: it settles again in `pending`, or is
+  // forgotten when it has vanished.
+  function keepsReady(f, was) {
+    let st = null;
+    try { st = fs.statSync(f); } catch { /* vanished */ }
+    if (st && st.size === was.size && st.mtimeMs === was.mtimeMs && opens(f)) return true;
+    const k = key(f);
+    ready.delete(f);
+    handled.delete(k);
+    if (!st || !repeats.has(f)) known.delete(k); // vanished or never handed over, so it can be found again
+    if (st) pending.set(f, { size: -1, mtimeMs: 0, since: 0 });
+    else repeats.delete(f);
+    return false;
+  }
+
+  // A file can wait in `ready` for a whole run: one that changed, vanished or got locked meanwhile is not handed over.
   function recheck() {
-    for (const [f, was] of ready) {
-      let st = null;
-      try { st = fs.statSync(f); } catch { /* vanished */ }
-      if (st && st.size === was.size && st.mtimeMs === was.mtimeMs) continue;
-      const k = key(f);
-      ready.delete(f);
-      handled.delete(k);
-      if (!repeats.has(f)) known.delete(k); // never handed over, so it can be found again
-      if (st) pending.set(f, { size: -1, mtimeMs: 0, since: 0 });
-      else repeats.delete(f);
-    }
+    for (const [f, was] of ready) keepsReady(f, was);
   }
 
   function tick() {
@@ -197,6 +203,7 @@ function createWatcher({ dir, recurse = false, outDir = '', isBusy = () => false
         recheck();
         if (!ready.size) return;
         const files = [...ready.keys()];
+        dispatched = new Map(ready);
         ready.clear();
         const again = new Set(files.filter((f) => repeats.delete(f)));
         for (const f of files) { const h = handled.get(key(f)); if (h) h.sent = true; }
@@ -212,6 +219,12 @@ function createWatcher({ dir, recurse = false, outDir = '', isBusy = () => false
   if (timer.unref) timer.unref();
 
   return {
+    // For the running batch: false when a handed-over file is no longer what it was (it then waits to settle again).
+    stillReady(file) {
+      if (pending.has(file)) return false;
+      const was = dispatched.get(file);
+      return !was || keepsReady(file, was);
+    },
     // A file we wrote ourselves: never a new song.
     ignore(file) {
       const k = key(file);

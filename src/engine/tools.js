@@ -47,7 +47,7 @@ const stopProbes = () => probes.abort();
 
 // True when this ffmpeg has the named encoder (some minimal builds lack libmp3lame or libopus).
 async function hasEncoder(ffmpeg, name) {
-  const r = await run(ffmpeg, ['-hide_banner', '-encoders'], { signal: probes.signal });
+  const r = await run(ffmpeg, ['-hide_banner', '-encoders'], { signal: probes.signal, killSignal: 'SIGKILL' }); // no time for a polite kill when quitting
   return r.code === 0 && new RegExp(`\\s${name}\\s`).test(r.stdout);
 }
 
