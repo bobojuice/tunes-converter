@@ -191,22 +191,25 @@ function wav(length) {
   return Buffer.concat([h, Buffer.alloc(length)]);
 }
 
-test('watcher: a half WAV waits and is handed over once when it is complete; a cut one after giveUpMs', async () => {
+test('watcher: a half WAV waits and is handed over once when it is complete; a cut one is reported and waits', async () => {
   const dir = newDir();
-  const { w, got } = watch(dir, { giveUpMs: 2500 });
+  const waiting = [];
+  const { w, got } = watch(dir, { giveUpMs: 1000, onWaiting: (f, reason) => waiting.push([path.basename(f), reason]) });
   try {
     const bytes = wav(200000);
     const file = path.join(dir, 'a.wav');
     fs.writeFileSync(file, bytes.subarray(0, 100000));
-    await sleep(1500);
+    await sleep(800);
     assert.equal(got.length, 0, 'handed over half written');
     fs.appendFileSync(file, bytes.subarray(100000));
     assert.ok(await until(() => got.length === 1));
     const cut = path.join(dir, 'cut.wav');
-    const t0 = Date.now();
     fs.writeFileSync(cut, bytes.subarray(0, 100000));
+    assert.ok(await until(() => waiting.length === 1));
+    await sleep(1500);
+    assert.deepEqual([waiting, got.length], [[['cut.wav', 'cut']], 1]);
+    fs.appendFileSync(cut, bytes.subarray(100000));
     assert.ok(await until(() => got.length === 2));
-    assert.ok(Date.now() - t0 >= 2300, 'did not wait');
     await sleep(600);
     assert.deepEqual(got.map((g) => [path.basename(g.f), g.again]), [['a.wav', false], ['cut.wav', false]]);
   } finally { w.stop(); }
@@ -428,17 +431,20 @@ test('main: empty folders are refused, a grown file never replaces an output, ou
     assert.equal(results().length + done(), 0);
     outputs.forEach((f, i) => assert.ok(fs.readFileSync(f).equals(before[i]), f));
 
-    // a source that failed (copy stalled past the give-up time) and then went on is converted
+    // a copy stalled past the give-up time is reported, not converted; it is converted when it went on
     for (const f of [...outputs, path.join(songs, 'a.wav'), path.join(songs, 'b.wav')]) fs.rmSync(f);
     sent.length = 0;
     const m4a = whole('late.m4a', ['-c:a', 'aac', '-b:a', '256k']);
     const late = path.join(songs, 'late.m4a');
     fs.writeFileSync(late, m4a.subarray(0, m4a.length - 150000));
-    assert.ok(await until(() => done() === 1), JSON.stringify(sent));
+    const partly = 'late.m4a looks only partly copied, so it was not converted. If the file is fine as it is, press START to convert it.';
+    assert.ok(await until(() => texts().includes(partly)), JSON.stringify(sent));
+    await sleep(500);
+    assert.equal(results().length + done(), 0);
     fs.appendFileSync(late, m4a.subarray(m4a.length - 150000));
-    assert.ok(await until(() => done() === 2), JSON.stringify(sent));
+    assert.ok(await until(() => done() === 1), JSON.stringify(sent));
     await sleep(1500);
-    assert.deepEqual(results().map((e) => e.status), ['FAIL', 'OK']);
+    assert.deepEqual(results().map((e) => e.status), ['OK']);
     assert.ok(results().every((e) => e.file === undefined), 'the window gets no paths');
     assert.deepEqual(fs.readdirSync(songs).sort(), ['M - Same.mp3', 'late.m4a']);
 

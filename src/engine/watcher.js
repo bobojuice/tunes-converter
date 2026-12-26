@@ -33,11 +33,12 @@ function fingerprint(file, end) {
 // Watches the songs folder for NEW music files. Files that already exist when watching starts are never converted
 // (they belong to a normal START run); only files that appear afterwards are, once their size and modified time have
 // stopped changing for `stableMs` and they look complete. When that cannot be told they wait `unsureMs`; a file that
-// looks cut short waits `giveUpMs`, then goes anyway so that the run reports it. A file that cannot be opened keeps
-// waiting; `onWaiting(file)` is called once after `giveUpMs`. Each file is
+// looks cut short is never handed over by itself. It keeps waiting, as does a file that cannot be opened;
+// `onWaiting(file, reason)` ('cut' or 'locked') is called once per reason after `giveUpMs`. Each file is
 // handled once per watch session, unless it later grows a lot with its old bytes unchanged (a stalled copy that went
 // on): then it is handed over again and named in the `again` set of
-// `onFiles(files, again)`. While `isBusy()` is true, ready files wait and are handed over afterwards in one list. fs.watch is only a hint to look sooner; if it fails (or is not supported for
+// `onFiles(files, again)`. While `isBusy()` is true, ready files wait and are handed over afterwards in one list; one that
+// changed meanwhile has to settle again first. fs.watch is only a hint to look sooner; if it fails (or is not supported for
 // the folder) a scan every `pollMs` finds the files instead.
 function createWatcher({ dir, recurse = false, outDir = '', isBusy = () => false, onFiles, onLog = () => {}, onMissing = () => {}, onWaiting = () => {}, stableMs = 2000, unsureMs = stableMs * 3, giveUpMs = 120000, pollMs = 3000, tickMs = 500 }) {
   // Canonical keys (symlinks, junctions and 8.3 names resolved) so another spelling of the same place compares equal.
@@ -52,7 +53,7 @@ function createWatcher({ dir, recurse = false, outDir = '', isBusy = () => false
 
   const known = new Set(); // handled, or present before the watch started
   const pending = new Map(); // path -> { size, mtimeMs, since, whole }
-  const ready = [];
+  const ready = new Map(); // path -> { size, mtimeMs } as it became ready
   const handled = new Map(); // key -> { size, print, sent }: files that became ready in this session
   const repeats = new Set(); // paths waiting to be handed over a second time
   let fsw = null;
@@ -100,7 +101,7 @@ function createWatcher({ dir, recurse = false, outDir = '', isBusy = () => false
     missing = true;
     closeFsw();
     pending.clear();
-    ready.length = 0;
+    ready.clear();
     handled.clear();
     repeats.clear();
     onMissing(true);
@@ -135,8 +136,7 @@ function createWatcher({ dir, recurse = false, outDir = '', isBusy = () => false
     if (print === null) return;
     handled.delete(k);
     if (print !== h.print) return;
-    const i = ready.indexOf(f);
-    if (i >= 0) ready.splice(i, 1);
+    ready.delete(f);
     if (h.sent) repeats.add(f);
     pending.set(f, { size: -1, mtimeMs: 0, since: 0 });
   }
@@ -152,20 +152,39 @@ function createWatcher({ dir, recurse = false, outDir = '', isBusy = () => false
       let opens = true;
       try { fs.closeSync(fs.openSync(f, 'r')); } catch { opens = false; } // Windows locks a file that is still being copied
       if (!opens) { // never given up: it goes as soon as it can be read
-        if (still >= giveUpMs && !p.told) { p.told = true; onWaiting(f); }
+        if (still >= giveUpMs && !p.told) { p.told = true; onWaiting(f, 'locked'); }
         continue;
       }
       if (p.whole === undefined) {
         if (Date.now() - now > CHECK_BUDGET) continue; // thousands of files at once: the rest on the next tick
         p.whole = st.size ? looksComplete(f, st.size) : false; // once per unchanged file
       }
-      if (still < giveUpMs && !(p.whole === true || (p.whole === null && still >= unsureMs))) continue;
+      if (p.whole === false) { // a cut track must not be saved as if it were whole
+        if (still >= giveUpMs && !p.toldCut) { p.toldCut = true; onWaiting(f, 'cut'); }
+        continue;
+      }
+      if (p.whole === null && still < Math.min(unsureMs, giveUpMs)) continue;
       const k = key(f);
       const print = fingerprint(f, st.size);
       if (print !== null) handled.set(k, { size: st.size, print, sent: repeats.has(f) });
       pending.delete(f);
       known.add(k);
-      ready.push(f);
+      ready.set(f, { size: st.size, mtimeMs: st.mtimeMs });
+    }
+  }
+
+  // A file can wait in `ready` for a whole run: one that changed or vanished meanwhile is not handed over.
+  function recheck() {
+    for (const [f, was] of ready) {
+      let st = null;
+      try { st = fs.statSync(f); } catch { /* vanished */ }
+      if (st && st.size === was.size && st.mtimeMs === was.mtimeMs) continue;
+      const k = key(f);
+      ready.delete(f);
+      handled.delete(k);
+      if (!repeats.has(f)) known.delete(k); // never handed over, so it can be found again
+      if (st) pending.set(f, { size: -1, mtimeMs: 0, since: 0 });
+      else repeats.delete(f);
     }
   }
 
@@ -174,8 +193,11 @@ function createWatcher({ dir, recurse = false, outDir = '', isBusy = () => false
     try {
       if (hint || Date.now() - lastScan >= pollMs) { hint = false; scan(); }
       check();
-      if (ready.length && !isBusy()) {
-        const files = ready.splice(0, ready.length);
+      if (ready.size && !isBusy()) {
+        recheck();
+        if (!ready.size) return;
+        const files = [...ready.keys()];
+        ready.clear();
         const again = new Set(files.filter((f) => repeats.delete(f)));
         for (const f of files) { const h = handled.get(key(f)); if (h) h.sent = true; }
         onFiles(files, again);
@@ -196,14 +218,14 @@ function createWatcher({ dir, recurse = false, outDir = '', isBusy = () => false
       known.add(k);
       handled.delete(k);
       for (const f of pending.keys()) if (key(f) === k) { pending.delete(f); repeats.delete(f); }
-      for (let i = ready.length - 1; i >= 0; i--) if (key(ready[i]) === k) { repeats.delete(ready[i]); ready.splice(i, 1); }
+      for (const f of ready.keys()) if (key(f) === k) { ready.delete(f); repeats.delete(f); }
     },
     stop() {
       stopped = true;
       clearInterval(timer);
       closeFsw();
       pending.clear();
-      ready.length = 0;
+      ready.clear();
     }
   };
 }

@@ -1682,6 +1682,7 @@
     };
     ov.addEventListener('pointerup', ovEnd);
     ov.addEventListener('pointercancel', ovEnd);
+    ov.addEventListener('lostpointercapture', ovEnd);
     ov.addEventListener('pointerleave', () => { if (!ovDrag) $('ovTip').hidden = true; });
     // big canvas: click jumps relative to the centre line, drag scrubs like a platter
     const wave = $('wave');
@@ -1704,6 +1705,7 @@
       wdown = null;
     });
     wave.addEventListener('pointercancel', () => { wdown = null; });
+    wave.addEventListener('lostpointercapture', () => { wdown = null; }); // comes after pointerup on a normal release
     // keys while a track is loaded: Space pause, Left/Right seek 5 s, Up/Down volume
     const keyOk = (e) => {
       if (playState !== 'playing' || !audio || $('panel').hidden === false || $('firstRun').open) return false;

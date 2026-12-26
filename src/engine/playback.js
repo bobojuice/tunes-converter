@@ -243,6 +243,7 @@ function readWavInfo(fd) {
     pos += 8 + len + (len & 1);
   }
   if (dataStart < 0 || !channels || !rate || bits !== 16 || (fmtTag !== 1 && fmtTag !== 0xFFFE)) return null;
+  if (channels > 32 || rate > 768000) return null; // a damaged header must not size the buffers
   const avail = fileSize - dataStart;
   if (dataLen === 0 || dataLen === 0xFFFFFFFF || dataLen > avail) dataLen = avail;
   const frames = Math.floor(dataLen / (channels * 2));

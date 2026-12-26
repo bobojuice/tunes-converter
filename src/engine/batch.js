@@ -147,6 +147,7 @@ async function runBatch({ inDir, outDir, settings, tools, signal, onEvent, input
   if (!useInputs && sameFolder(inDir, outDir)) { message('ERROR: output folder must be different from the songs folder.', 'error'); return { ok: false }; }
   const fmt = FORMATS[settings.Format] || FORMATS.mp3;
   if (fmt !== FORMATS.mp3 && !(await hasEncoder(tools.ffmpeg, fmt.encoder))) {
+    if (signal && signal.aborted) return { ok: false, cancelled: true }; // quitting stops the probe: no false error
     message(`ERROR: this ffmpeg cannot write ${fmt.label} (no ${fmt.encoder} encoder). Choose another format or install a full ffmpeg build.`, 'error');
     return { ok: false };
   }
@@ -161,6 +162,7 @@ async function runBatch({ inDir, outDir, settings, tools, signal, onEvent, input
       message('Second copy is off for this run: its folder must differ from the output folder and the songs folder.');
     } else {
       if (fmt2 !== FORMATS.mp3 && !(await hasEncoder(tools.ffmpeg, fmt2.encoder))) {
+        if (signal && signal.aborted) return { ok: false, cancelled: true }; // quitting stops the probe: no false error
         message(`ERROR: this ffmpeg cannot write ${fmt2.label} for the second copy (no ${fmt2.encoder} encoder). Choose another format or install a full ffmpeg build.`, 'error');
         return { ok: false };
       }

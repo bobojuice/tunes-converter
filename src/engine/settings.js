@@ -129,7 +129,14 @@ function backupBroken(file) {
     const d = new Date();
     const two = (n) => String(n).padStart(2, '0');
     const stamp = `${d.getFullYear()}${two(d.getMonth() + 1)}${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}${two(d.getSeconds())}`;
-    fs.copyFileSync(file, `${file}.broken-${stamp}`, fs.constants.COPYFILE_EXCL);
+    for (let n = 1; n <= 99; n++) { // a second damaged file within the same second gets -2, -3 ...
+      try {
+        fs.copyFileSync(file, `${file}.broken-${stamp}${n > 1 ? `-${n}` : ''}`, fs.constants.COPYFILE_EXCL);
+        break;
+      } catch (err) {
+        if (err.code !== 'EEXIST') break;
+      }
+    }
   } catch { /* best effort */ }
 }
 

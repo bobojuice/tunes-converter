@@ -11,7 +11,7 @@ protocol.registerSchemesAsPrivileged([{
   privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true, corsEnabled: true }
 }]);
 const settings = require('./src/engine/settings');
-const { findTools, hasMp3Encoder } = require('./src/engine/tools');
+const { findTools, hasMp3Encoder, stopProbes } = require('./src/engine/tools');
 const { runBatch } = require('./src/engine/batch');
 const { buildReport, writeReport } = require('./src/engine/report');
 const presetshare = require('./src/engine/presetshare');
@@ -156,8 +156,10 @@ function syncWatcher() {
       watchMissing = gone;
       setWatchInfo(gone ? { active: false, reason: 'songs folder missing' } : { active: true, reason: '' });
     },
-    onWaiting: (f) => {
-      const text = `${path.basename(f)} cannot be opened yet (still being copied, or no permission). Waiting for it.`;
+    onWaiting: (f, reason) => {
+      const text = reason === 'cut'
+        ? `${path.basename(f)} looks only partly copied, so it was not converted. If the file is fine as it is, press START to convert it.`
+        : `${path.basename(f)} cannot be opened yet (still being copied, or no permission). Waiting for it.`;
       appendLog(text);
       send('batch:event', { type: 'message', text, level: 'info' });
     },
@@ -477,6 +479,7 @@ function start() {
   app.on('window-all-closed', () => {
     stopWatcher();
     batchSlot.abort();
+    stopProbes();
     disposePlayer();
     app.quit();
   });
@@ -491,6 +494,7 @@ function start() {
     stopWatcher();
     disposePlayer();
     if (dlAbort) dlAbort.abort();
+    stopProbes();
     holdQuit(event);
   });
   playback.sweepStale();

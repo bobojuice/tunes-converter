@@ -140,7 +140,7 @@ function flac(fd, size) {
     for (let i = buf.length - 6; i >= 0; i--) {
       const f = frameAt(buf, i, info);
       if (!f || f.first >= info.total) continue;
-      if (f.first + f.samples + info.block < info.total) return false;
+      if (f.first + f.samples < info.total) return false;
       return crc(buf.subarray(i), 0x8005, 16) === 0; // the last frame carries its own checksum: it may be cut
     }
     if (from === pos) break;

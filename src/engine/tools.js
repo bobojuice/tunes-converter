@@ -41,12 +41,16 @@ function findTools(options) {
   return ffmpeg && ffprobe ? { ffmpeg, ffprobe } : null;
 }
 
+// Quitting must not leave a stalled probe (and its ffmpeg) behind.
+const probes = new AbortController();
+const stopProbes = () => probes.abort();
+
 // True when this ffmpeg has the named encoder (some minimal builds lack libmp3lame or libopus).
 async function hasEncoder(ffmpeg, name) {
-  const r = await run(ffmpeg, ['-hide_banner', '-encoders']);
+  const r = await run(ffmpeg, ['-hide_banner', '-encoders'], { signal: probes.signal });
   return r.code === 0 && new RegExp(`\\s${name}\\s`).test(r.stdout);
 }
 
 const hasMp3Encoder = (ffmpeg) => hasEncoder(ffmpeg, 'libmp3lame');
 
-module.exports = { findTools, hasMp3Encoder, hasEncoder, candidateDirs, exe };
+module.exports = { findTools, hasMp3Encoder, hasEncoder, stopProbes, candidateDirs, exe };
