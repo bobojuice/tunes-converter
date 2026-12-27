@@ -12,6 +12,8 @@ const AUDIO_EXTS = ['.mp3', '.m4a', '.flac', '.wav', '.aiff', '.aif', '.opus'];
 const MAX_WAV_BYTES = 1.5 * 1024 * 1024 * 1024;
 const TEMP_PREFIX = 'tunes-converter-play-';
 const MAX_COLOUR_SECONDS = 30 * 60; // longer tracks keep the plain waveform
+const MAX_PCM_SECONDS = 60; // the most one scratch window holds
+const MAX_PCM_FRAMES = MAX_PCM_SECONDS * 192000; // however high the sample rate in the header
 // Only Windows is folded: realpath already returns the on-disk case, and on a case-sensitive Mac volume two folders
 // that differ only in case are different folders.
 const FOLD = process.platform === 'win32';
@@ -148,6 +150,39 @@ function createPlayer({ tempBase = os.tmpdir() } = {}) {
     return current.art;
   }
 
+  // A slice of the current decoded WAV for scratching: up to two channels of interleaved 16-bit samples from frame
+  // `start`. Returns null for a stale token or numbers that do not describe a slice.
+  function pcm(token, start, frames) {
+    const file = resolveToken(token);
+    if (!file || !Number.isFinite(start) || !Number.isFinite(frames)) return null;
+    let fd;
+    try {
+      fd = fs.openSync(file, 'r');
+      const info = readWavInfo(fd);
+      if (!info) return null;
+      const from = Math.max(0, Math.floor(start));
+      const n = Math.min(Math.floor(frames), info.frames - from, info.rate * MAX_PCM_SECONDS, MAX_PCM_FRAMES);
+      if (!(n > 0)) return null;
+      const channels = Math.min(2, info.channels);
+      const data = new ArrayBuffer(n * channels * 2);
+      const out = Buffer.from(data);
+      const at = info.dataStart + from * info.channels * 2;
+      if (info.channels === channels) {
+        if (fs.readSync(fd, out, 0, out.length, at) < out.length) return null;
+      } else { // more than two channels: keep the first two
+        const step = info.channels * 2;
+        const raw = Buffer.alloc(n * step);
+        if (fs.readSync(fd, raw, 0, raw.length, at) < raw.length) return null;
+        for (let f = 0; f < n; f++) raw.copy(out, f * 4, f * step, f * step + 4);
+      }
+      return { rate: info.rate, channels, totalFrames: info.frames, start: from, data };
+    } catch {
+      return null;
+    } finally {
+      if (fd !== undefined) fs.closeSync(fd);
+    }
+  }
+
   // The RGB colours of the current track, worked out in a worker thread after playback was handed out. Resolves null on
   // any failure, for very long tracks, or when the track changed or stopped meanwhile.
   function colours(token) {
@@ -179,7 +214,7 @@ function createPlayer({ tempBase = os.tmpdir() } = {}) {
     }
   }
 
-  return { reserve, prepare, colours, resolveToken, resolveArt, stop, dispose, get tempRoot() { return tempRoot; } };
+  return { reserve, prepare, pcm, colours, resolveToken, resolveArt, stop, dispose, get tempRoot() { return tempRoot; } };
 }
 
 // The folder name carries the process id of the copy that made it; a running copy (even a suspended one) keeps it.

@@ -519,7 +519,7 @@
   let meterHold = -60;
   let meterHoldAt = 0;
   let meterTxtAt = 0;
-  let jog = null; // { id, wasPlaying, last, t, deg } while the platter is held
+  let jog = null; // { id, last, t } while the platter is held
   let tempoRange = 10;
   const RANGES = [6, 10, 16];
   const RANGE_KEY = 'tc.range';
@@ -527,8 +527,8 @@
     const sr = Number(localStorage.getItem(RANGE_KEY));
     if (RANGES.includes(sr)) tempoRange = sr;
   } catch (err) { /* storage unavailable: keep the default */ }
-  let ovDrag = false;
-  let wdown = null; // the big waveform is being held: { x, t, w, l, moved }
+  let ovDrag = null; // the overview strip is being held: { id, x, moved }
+  let wdown = null; // the big waveform is being held: { id, x, t, w, l, moved }
   let volume = 100;
   try {
     const saved = localStorage.getItem(VOL_KEY);
@@ -562,7 +562,8 @@
 
   // dragging stops just short of the end, so the track cannot finish (and the next one start) under the pointer
   const dragMax = () => Math.max(0, dur() - 0.25);
-  const dragTo = (t) => seekTo(Math.min(t, dragMax()));
+  // returns where it went
+  const dragTo = (t) => { const to = clamp(t, 0, dragMax()); seekTo(to); return to; };
 
   function setPlayStatus(text) {
     if (ourStatus === null) savedStatus = $('status').textContent;
@@ -627,6 +628,7 @@
     $('vol').value = String(volume);
     $('vol').title = `Volume ${volume}%`;
     if (audio) audio.volume = volume / 100;
+    if (scratchGain) scratchGain.gain.value = volume / 100;
     if (persist) { try { localStorage.setItem(VOL_KEY, String(volume)); } catch (err) { /* not saved */ } }
   }
   // CDJ-style tempo fader: -8..+8 %, vinyl style (the pitch follows), 0 at the centre detent
@@ -681,7 +683,7 @@
     $('tempoRange').disabled = !on;
   }
   function togglePause() {
-    if (playState !== 'playing' || !audio || jog) return;
+    if (playState !== 'playing' || !audio || grab) return;
     if (audio.paused) audio.play().catch(() => {});
     else audio.pause();
   }
@@ -813,6 +815,7 @@
         analyser.smoothingTimeConstant = 0.8;
         src.connect(analyser);
         analyser.connect(actx.destination);
+        initScratch(actx, analyser);
         freqData = new Uint8Array(analyser.frequencyBinCount);
         timeData = new Uint8Array(analyser.fftSize);
         const nyq = actx.sampleRate / 2;
@@ -845,11 +848,98 @@
     addMessage(text, 'error');
   }
 
+  // ---- scratching: while the track is held, an audio worklet plays it under the hand, both ways (audio/scratch*.js) ----
+  const SCRATCH_HALF = 30; // seconds of the track loaded either side of the position
+  let scratchNode = null; // stays null if the worklet cannot be had: dragging is then silent
+  let scratchGain = null; // follows VOL
+  let pcmInfo = null; // { token, rate, frames } of the track being played
+  let grab = null; // { wasPlaying, sound, pos, lo, hi, loading } while the track is held
+
+  function initScratch(ctx, out) {
+    if (!ctx.audioWorklet) return;
+    ctx.audioWorklet.addModule('audio/scratch.js')
+      .then(() => ctx.audioWorklet.addModule('audio/scratchProcessor.js'))
+      .then(() => {
+        const node = new AudioWorkletNode(ctx, 'tc-scratch', { numberOfInputs: 0, outputChannelCount: [2] });
+        const gain = ctx.createGain();
+        gain.gain.value = volume / 100;
+        node.connect(gain);
+        gain.connect(out);
+        scratchGain = gain;
+        scratchNode = node;
+      })
+      .catch(() => { /* no scratch sound */ });
+  }
+
+  // The track is grabbed: it pauses and is heard following the hand. With no sound to give, only `always` (the platter)
+  // grabs it; the waveform and the strip then leave it playing.
+  function grabStart(always) {
+    const sound = Boolean(scratchNode && pcmInfo);
+    if (grab || !(sound || always)) return false;
+    grab = { wasPlaying: !audio.paused, sound, pos: 0, lo: 0, hi: 0, loading: false };
+    audio.pause();
+    if (sound) {
+      if (actx.state === 'suspended') actx.resume().catch(() => {});
+      grab.pos = audio.currentTime * pcmInfo.rate;
+      scratchNode.port.postMessage({ type: 'begin', rate: pcmInfo.rate, pos: grab.pos });
+      grabFill(grab);
+    }
+    return true;
+  }
+  // the hand moved the track to `sec`, at the time of pointer event `e`
+  function grabMove(sec, e) {
+    if (!grab || !grab.sound) return;
+    grab.pos = sec * pcmInfo.rate;
+    const time = window.Scratch.pointerToCtxFrame(e.timeStamp, performance.now(), actx.currentTime, actx.sampleRate);
+    scratchNode.port.postMessage({ type: 'target', pos: grab.pos, time });
+    grabFill(grab);
+  }
+  // loads the part of the track around the position, again when the position nears an end of what is loaded
+  function grabFill(g) {
+    if (g.loading) return;
+    const { token, rate, frames } = pcmInfo;
+    const half = SCRATCH_HALF * Math.min(rate, 192000);
+    const edge = half / 4;
+    if (g.hi > g.lo && (g.lo === 0 || g.pos - g.lo >= edge) && (g.hi >= frames || g.hi - g.pos >= edge)) return;
+    g.loading = true;
+    window.tc.playPcm(token, Math.max(0, Math.floor(g.pos - half)), 2 * half).then((p) => {
+      if (grab !== g || !p) return; // let go, or another track, meanwhile (a failed load is not tried again)
+      g.loading = false;
+      const data = toStereo(p);
+      g.lo = p.start;
+      g.hi = p.start + data.length / 2;
+      scratchNode.port.postMessage({ type: 'window', start: p.start, data }, [data.buffer]);
+      grabFill(g); // the hand may have moved on while it loaded
+    }).catch(() => {});
+  }
+  // interleaved 16-bit mono or stereo -> interleaved stereo floats
+  function toStereo(p) {
+    const s = new Int16Array(p.data);
+    const n = s.length / p.channels;
+    const out = new Float32Array(n * 2);
+    for (let i = 0; i < n; i++) {
+      out[i * 2] = s[i * p.channels] / 32768;
+      out[i * 2 + 1] = s[i * p.channels + p.channels - 1] / 32768;
+    }
+    return out;
+  }
+  // let go: the track carries on from where it was left, if it was playing
+  function grabEnd() {
+    const g = grab;
+    if (!g) return;
+    grab = null;
+    if (g.sound) scratchNode.port.postMessage({ type: 'end' });
+    if (g.wasPlaying && playState === 'playing' && audio && audio.paused) audio.play().catch(() => {});
+    syncPause();
+  }
+
   let pockAng = 0; // degrees the finger-nub band has been turned by dragging the platter (kept after release)
   function stopPlayback() {
     playReq += 1;
     const was = playState !== 'idle';
     playState = 'idle';
+    grabEnd(); // idle by now, so nothing resumes
+    pcmInfo = null;
     if (eqRaf) { cancelAnimationFrame(eqRaf); eqRaf = 0; }
     if (audio) { audio.pause(); audio.removeAttribute('src'); audio.load(); }
     setTempo(0);
@@ -866,7 +956,7 @@
     trackLen = 0;
     miniCache = null;
     lastMiniCol = -1;
-    ovDrag = false;
+    ovDrag = null;
     wdown = null;
     jog = null;
     $('track').classList.remove('scrub');
@@ -913,6 +1003,9 @@
     if (req !== playReq) return;
     wf = buildWf(r);
     playToken = r.token;
+    window.tc.playPcm(r.token, 0, 1).then((p) => { // the sample rate and length, for scratching
+      if (p && req === playReq) pcmInfo = { token: r.token, rate: p.rate, frames: p.totalFrames };
+    }).catch(() => {});
     applyColours();
     trackLen = r.duration > 0 ? r.duration : 0;
     miniCache = null;
@@ -1651,13 +1744,14 @@
     setRange(tempoRange, false);
     syncTempoEnabled();
     // jog wheel: hold and turn the platter (CDJ look only). 1.8 s of track per turn; the track pauses while it is held.
+    const held = () => Boolean(jog || ovDrag || wdown); // one grab at a time
     const plat = $('track');
     const angleOf = (e) => { const r = plat.getBoundingClientRect(); return Math.atan2(e.clientX - (r.left + r.width / 2), -(e.clientY - (r.top + r.height / 2))); };
     plat.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0 || jog || playState !== 'playing' || !audio || !plat.classList.contains('cdj') || !(dur() > 0)) return;
-      jog = { id: e.pointerId, wasPlaying: !audio.paused, last: angleOf(e), t: audio.currentTime };
+      if (e.button !== 0 || held() || playState !== 'playing' || !audio || !plat.classList.contains('cdj') || !(dur() > 0)) return;
+      jog = { id: e.pointerId, last: angleOf(e), t: audio.currentTime };
       try { plat.setPointerCapture(e.pointerId); } catch (err) { /* dragging still works over the platter */ }
-      audio.pause();
+      grabStart(true);
       plat.classList.add('scrub');
       plat.style.setProperty('--oa', `${(jog.last * 180 / Math.PI).toFixed(1)}deg`);
       e.preventDefault();
@@ -1673,17 +1767,16 @@
       pockAng += d * 180 / Math.PI; // the finger-nub band turns with the pointer
       plat.style.setProperty('--pa', `${pockAng.toFixed(1)}deg`);
       seekTo(jog.t);
+      grabMove(jog.t, e);
       plat.style.setProperty('--oa', `${(a * 180 / Math.PI).toFixed(1)}deg`);
     });
     const jogEnd = (e) => {
       if (!jog || e.pointerId !== jog.id) return;
-      const was = jog.wasPlaying;
       jog = null;
       try { plat.releasePointerCapture(e.pointerId); } catch (err) { /* already released */ }
       plat.classList.remove('scrub');
       plat.style.removeProperty('--oa');
-      if (was && playState === 'playing' && audio && audio.paused) audio.play().catch(() => {});
-      syncPause();
+      grabEnd();
     };
     plat.addEventListener('pointerup', jogEnd);
     plat.addEventListener('pointercancel', jogEnd);
@@ -1700,8 +1793,8 @@
     };
     const ov = $('overview');
     ov.addEventListener('pointerdown', (e) => {
-      if (playState !== 'playing' || !(dur() > 0) || e.button !== 0) return;
-      ovDrag = true;
+      if (playState !== 'playing' || !(dur() > 0) || e.button !== 0 || held()) return;
+      ovDrag = { id: e.pointerId, x: e.clientX, moved: false };
       try { ov.setPointerCapture(e.pointerId); } catch (err) { /* seek still works */ }
       dragTo(ovFrac(e) * dur());
       ovShow(e);
@@ -1709,12 +1802,15 @@
     ov.addEventListener('pointermove', (e) => {
       if (playState !== 'playing') return;
       ovShow(e);
-      if (ovDrag) dragTo(ovFrac(e) * dur());
+      if (!ovDrag || e.pointerId !== ovDrag.id) return;
+      if (!ovDrag.moved && Math.abs(e.clientX - ovDrag.x) > 3) { ovDrag.moved = true; grabStart(false); }
+      grabMove(dragTo(ovFrac(e) * dur()), e);
     });
     const ovEnd = (e) => {
-      if (!ovDrag) return;
-      ovDrag = false;
+      if (!ovDrag || e.pointerId !== ovDrag.id) return;
+      ovDrag = null;
       try { ov.releasePointerCapture(e.pointerId); } catch (err) { /* already released */ }
+      grabEnd();
     };
     ov.addEventListener('pointerup', ovEnd);
     ov.addEventListener('pointercancel', ovEnd);
@@ -1723,25 +1819,33 @@
     // big canvas: click jumps relative to the centre line, drag scrubs like a platter
     const wave = $('wave');
     wave.addEventListener('pointerdown', (e) => {
-      if (playState !== 'playing' || !(dur() > 0) || e.button !== 0) return;
+      if (playState !== 'playing' || !(dur() > 0) || e.button !== 0 || held()) return;
       const r = wave.getBoundingClientRect();
-      wdown = { x: e.clientX, t: audio.currentTime, w: r.width || 1, l: r.left, moved: false };
+      wdown = { id: e.pointerId, x: e.clientX, t: audio.currentTime, w: r.width || 1, l: r.left, moved: false };
       try { wave.setPointerCapture(e.pointerId); } catch (err) { /* seek still works */ }
       if (!wf) dragTo(clamp((e.clientX - r.left) / wdown.w, 0, 1) * dur());
     });
     wave.addEventListener('pointermove', (e) => {
-      if (!wdown) return;
+      if (!wdown || e.pointerId !== wdown.id) return;
       const dx = e.clientX - wdown.x;
-      if (Math.abs(dx) > 3) wdown.moved = true;
-      if (!wf) dragTo(clamp((e.clientX - wdown.l) / wdown.w, 0, 1) * dur());
-      else if (wdown.moved) dragTo(wdown.t - (dx / wdown.w) * WIN);
+      if (!wdown.moved && Math.abs(dx) > 3) {
+        wdown.moved = true;
+        if (grabStart(false)) wdown.t = audio.currentTime; // drag from where the track stopped, not where the press found it
+      }
+      if (!wf) grabMove(dragTo(clamp((e.clientX - wdown.l) / wdown.w, 0, 1) * dur()), e);
+      else if (wdown.moved) grabMove(dragTo(wdown.t - (dx / wdown.w) * WIN), e);
     });
-    wave.addEventListener('pointerup', (e) => {
-      if (wdown && wf && !wdown.moved) seekTo(wdown.t + ((e.clientX - wdown.l) / wdown.w - 0.5) * WIN);
+    const waveEnd = (e) => {
+      if (!wdown || e.pointerId !== wdown.id) return;
       wdown = null;
+      grabEnd();
+    };
+    wave.addEventListener('pointerup', (e) => {
+      if (wdown && e.pointerId === wdown.id && wf && !wdown.moved) seekTo(wdown.t + ((e.clientX - wdown.l) / wdown.w - 0.5) * WIN);
+      waveEnd(e);
     });
-    wave.addEventListener('pointercancel', () => { wdown = null; });
-    wave.addEventListener('lostpointercapture', () => { wdown = null; }); // comes after pointerup on a normal release
+    wave.addEventListener('pointercancel', waveEnd);
+    wave.addEventListener('lostpointercapture', waveEnd); // comes after pointerup on a normal release
     // keys while a track is loaded: Space pause, Left/Right seek 5 s, Up/Down volume
     const keyOk = (e) => {
       if (playState !== 'playing' || !audio || $('panel').hidden === false || $('firstRun').open) return false;

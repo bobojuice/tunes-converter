@@ -27,6 +27,7 @@ contextBridge.exposeInMainWorld('tc', {
   stop: () => ipcRenderer.invoke('batch:stop'),
   playPrepare: (name) => ipcRenderer.invoke('play:prepare', typeof name === 'string' ? name : ''),
   playStop: () => ipcRenderer.invoke('play:stop'),
+  playPcm: (token, startFrame, frames) => ipcRenderer.invoke('play:pcm', String(token), Number(startFrame), Number(frames)),
   openFolder: (folder) => ipcRenderer.invoke('shell:openFolder', folder),
   openExternal: (url) => ipcRenderer.invoke('shell:openExternal', url),
   onPlayColours: (cb) => {

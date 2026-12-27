@@ -237,6 +237,8 @@ function registerIpc() {
     return r.ok ? { ok: true, token: r.token, url: `tcplay://track/${r.token}`, artUrl: r.hasArt ? `tcplay://art/${r.token}` : '', peaks: r.peaks, rms: r.rms, low: r.low, perSec: r.perSec, duration: r.duration } : { ok: false, cancelled: r.cancelled, error: r.error };
   });
 
+  ipcMain.handle('play:pcm', (event, token, start, frames) => (trusted(event) ? getPlayer().pcm(token, start, frames) : null));
+
   ipcMain.handle('play:stop', (event) => {
     if (trusted(event)) getPlayer().stop();
   });
