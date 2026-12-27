@@ -91,6 +91,15 @@
   function bitrateList(fmt) { return fmt === 'opus' ? BITRATES.filter((b) => b <= 256) : BITRATES; }
   function shownBitrate(s) { return s.Format === 'opus' ? Math.min(s.Bitrate, 256) : s.Bitrate; }
 
+  // the knob: bit depth for lossless formats, bitrate for lossy ones, each option at its own angle
+  function knobChoices(s) {
+    const lossless = LOSSLESS.includes(s.Format);
+    const values = lossless ? [16, 24] : bitrateList(s.Format);
+    const angles = lossless ? [-45, 45] : values.map((v, i) => -135 + (i * 270) / (values.length - 1));
+    const cur = lossless ? s.BitDepth : shownBitrate(s);
+    return { lossless, key: lossless ? 'BitDepth' : 'Bitrate', values, angles, cur, at: Math.max(0, values.indexOf(cur)) };
+  }
+
   function renderControls() {
     const s = settings();
     for (const pad of document.querySelectorAll('#pads .pad')) pad.setAttribute('aria-pressed', String(pad.dataset.fmt === s.Format));
@@ -101,20 +110,15 @@
     $('roQualityV').textContent = MODE_LABEL[s.QualityCheck];
     $('roQuality').title = MODE_TIP[s.QualityCheck];
     $('roQuality').setAttribute('aria-label', MODE_TIP[s.QualityCheck]);
-    // knob: bit depth for lossless formats, bitrate for lossy ones
-    const lossless = LOSSLESS.includes(s.Format);
-    const values = lossless ? [16, 24] : bitrateList(s.Format);
-    const cur = lossless ? s.BitDepth : shownBitrate(s);
-    const at = Math.max(0, values.indexOf(cur));
-    const frac = lossless ? (at === 0 ? 1 / 3 : 2 / 3) : values.length > 1 ? at / (values.length - 1) : 0;
-    const ang = -135 + frac * 270;
+    const { lossless, values, angles, cur, at } = knobChoices(s);
+    const ang = angles[at];
     $('knobPtr').style.setProperty('--ang', ang + 'deg');
     $('knobVal').textContent = String(cur);
     $('knobLo').textContent = String(values[0]);
     $('knobHi').textContent = String(values[values.length - 1]);
     const label = lossless ? `Bit depth ${cur}` : `Bitrate ${cur} kbps`;
-    $('knob').setAttribute('aria-label', `${label}. Click to change.`);
-    $('knob').title = `${label}. Click to change.`;
+    $('knob').setAttribute('aria-label', `${label}. Turn or press to change.`);
+    $('knob').title = `${label}. Turn to change.`;
     const ticks = $('knobTicks');
     if (!ticks.childNodes.length) {
       for (let i = 0; i < 9; i++) {
@@ -1372,12 +1376,44 @@
     $('inDir').addEventListener('change', () => save({ In: $('inDir').value }));
     $('outDir').addEventListener('change', () => save({ Out: $('outDir').value }));
 
-    const cycle = (list, value) => list[(list.indexOf(value) + 1) % list.length];
-    $('knob').addEventListener('click', () => {
-      const s = settings();
-      // lossless formats: the knob changes the bit depth; lossy formats: the bitrate (Opus tops out at 256)
-      if (LOSSLESS.includes(s.Format)) { save({ BitDepth: s.BitDepth === 16 ? 24 : 16 }); return; }
-      save({ Bitrate: cycle(bitrateList(s.Format), shownBitrate(s)) });
+    // the knob is turned by dragging around it, with a stop at each end; it only rests on an option
+    const knob = $('knob');
+    let turn = null; // { id, choices, last, ang, sent } while the knob is held
+    const knobAngle = (e) => {
+      const r = knob.getBoundingClientRect();
+      const x = e.clientX - (r.left + r.width / 2);
+      const y = e.clientY - (r.top + r.height / 2);
+      return Math.hypot(x, y) < r.width * 0.08 ? null : (Math.atan2(x, -y) * 180) / Math.PI; // the very centre has no direction
+    };
+    knob.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || turn || knob.disabled) return;
+      const choices = knobChoices(settings());
+      turn = { id: e.pointerId, choices, last: knobAngle(e), ang: choices.angles[choices.at], sent: choices.cur };
+      try { knob.setPointerCapture(e.pointerId); } catch (err) { /* turning still works over the knob */ }
+      e.preventDefault();
+    });
+    knob.addEventListener('pointermove', (e) => {
+      if (!turn || e.pointerId !== turn.id || knob.disabled) return;
+      const a = knobAngle(e);
+      if (a !== null && turn.last !== null) {
+        const { key, values, angles } = turn.choices;
+        const d = ((a - turn.last + 540) % 360) - 180;
+        turn.ang = clamp(turn.ang + d, angles[0], angles[angles.length - 1]);
+        let near = 0;
+        angles.forEach((x, i) => { if (Math.abs(x - turn.ang) < Math.abs(angles[near] - turn.ang)) near = i; });
+        if (values[near] !== turn.sent) { turn.sent = values[near]; save({ [key]: turn.sent }); }
+      }
+      turn.last = a;
+    });
+    const knobEnd = (e) => { if (turn && e.pointerId === turn.id) turn = null; };
+    knob.addEventListener('pointerup', knobEnd);
+    knob.addEventListener('pointercancel', knobEnd);
+    knob.addEventListener('lostpointercapture', knobEnd);
+    // Enter / Space step to the next option (e.detail is 0 for a keyboard click)
+    knob.addEventListener('click', (e) => {
+      if (e.detail !== 0) return;
+      const { key, values, at } = knobChoices(settings());
+      save({ [key]: values[(at + 1) % values.length] });
     });
     // MENU swaps the main view for the menu page (same window); BACK / Escape returns. Nothing in the main view is torn down.
     let logAtEnd = true; // a hidden list measures 0, so note where it was before the menu covers it

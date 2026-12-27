@@ -130,7 +130,7 @@ Log colours: green **OK** = converted, amber **SKIP** = already there, red **FAI
 reason is shown; the rest of the batch continues). Amber **WARN**/**LOW** and red **FAKE** come from the
 [quality check](#quality-check-spot-fake-files).
 
-The controls under the display work like a CDJ: the **format pads** pick the output format, the round **knob** (click to step through) sets the bit depth for WAV/AIFF/FLAC or the bitrate for MP3/AAC/Opus, and the **option keys** switch cover art, full artist names, sub-folders and the clipping check on or off. The **QUALITY** box on the display cycles the quality check (off, warn, skip). Sample rate and minimum quality are in the **MENU**. Everything is saved for next time.
+The controls under the display work like a CDJ: the **format pads** pick the output format, the round **knob** (drag around it to turn it; it clicks into each setting) sets the bit depth for WAV/AIFF/FLAC or the bitrate for MP3/AAC/Opus, and the **option keys** switch cover art, full artist names, sub-folders and the clipping check on or off. The **QUALITY** box on the display cycles the quality check (off, warn, skip). Sample rate and minimum quality are in the **MENU**. Everything is saved for next time.
 
 The **peak meter** next to the knob shows the loudest peak of the last converted track (needs the clip check; it reads "CLIP CHECK OFF" otherwise). Flags on the strip under the waveform mark tracks with a note: red = clipping, orange = possible duplicate, pink = quality warning, teal = health flag, violet = may not play on your chosen player.
 
