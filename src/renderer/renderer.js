@@ -631,14 +631,14 @@
     if (scratchGain) scratchGain.gain.value = volume / 100;
     if (persist) { try { localStorage.setItem(VOL_KEY, String(volume)); } catch (err) { /* not saved */ } }
   }
-  // CDJ-style tempo fader: -8..+8 %, vinyl style (the pitch follows), 0 at the centre detent
+  // CDJ-style tempo fader (±6 / 10 / 16 %), pitch locked like Master Tempo, 0 at the centre detent
   let tempo = 0;
   function applyRate() {
     if (!audio) return;
     const r = 1 + tempo / 100;
     audio.defaultPlaybackRate = r; // a new src resets playbackRate to this
     audio.playbackRate = r;
-    try { audio.preservesPitch = false; audio.webkitPreservesPitch = false; } catch (err) { /* vinyl-style pitch is optional */ }
+    try { audio.preservesPitch = true; audio.webkitPreservesPitch = true; } catch (err) { /* already Chromium's default */ }
   }
   function setRange(r, persist) {
     tempoRange = r;
